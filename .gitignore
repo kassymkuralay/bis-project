@@ -1,0 +1,48 @@
+# Environment files: keep the safe template, ignore local credentials.
+.env
+.env.*
+!.env.example
+
+# Local databases and SQLite journal files.
+*.db
+*.db-*
+*.sqlite
+*.sqlite-*
+*.sqlite3
+*.sqlite3-*
+
+# Node dependencies and generated frontend builds.
+node_modules/
+dist/
+build/
+
+# Python virtual environments, caches, and bytecode.
+.venv/
+venv/
+__pycache__/
+*.py[cod]
+*.egg-info/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.coverage
+htmlcov/
+
+# macOS metadata.
+.DS_Store
+
+# Private keys and certificates.
+*.pem
+*.key
+*.p12
+*.pfx
+*.PEM
+*.KEY
+*.P12
+*.PFX
+
+# Deprecated team documents excluded from the initial upload.
+/Requirements.md
+/test_cases.md
+/SECURITY.md
+
