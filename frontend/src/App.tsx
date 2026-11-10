@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { FormEvent, MouseEvent } from "react";
 import { api, ApiError } from "./api";
+import AdminOverview from "./AdminOverview";
 import { messages } from "./i18n";
 import type {
   AuthResult,
@@ -1188,6 +1189,8 @@ function App() {
             )}
           </section>
         )}
+
+        {page === "home" && isAdmin && token && <AdminOverview token={token} language={language} />}
 
         {page === "home" && isAdmin && (
           <section className="management-section people-section">

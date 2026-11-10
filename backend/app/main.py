@@ -9,6 +9,7 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session, joinedload
 
 from app import models
+from app.admin_overview import router as admin_overview_router
 from app.auth import CurrentUser, DbSession, read_token, require_roles
 from app.config import CORS_ORIGINS
 from app.database import Base, engine
@@ -53,6 +54,7 @@ app.add_middleware(
     allow_methods=["GET", "POST", "PATCH", "DELETE"],
     allow_headers=["Authorization", "Content-Type"],
 )
+app.include_router(admin_overview_router)
 
 
 def issue_token(user: User) -> TokenOut:

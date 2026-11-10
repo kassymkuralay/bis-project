@@ -1,0 +1,38 @@
+/* Styles for the admin overview panel (owner: Nazym). Uses the app's color tokens. */
+.admin-overview .management-heading { display: flex; justify-content: space-between; align-items: flex-end; gap: 16px; }
+.admin-refresh { border: 1px solid var(--line); background: var(--white); padding: 8px 12px; font-size: 10px; cursor: pointer; }
+.admin-error { margin: 12px 0; padding: 10px 12px; border: 1px solid #e4b4ac; background: #fbefec; font-size: 11px; }
+.admin-kpis { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 12px; margin: 20px 0 28px; }
+.admin-kpi { border: 1px solid var(--line); background: var(--white); padding: 16px; display: flex; flex-direction: column; gap: 6px; }
+.admin-kpi span { font-size: 10px; color: var(--muted); text-transform: uppercase; letter-spacing: .6px; }
+.admin-kpi strong { font: 600 32px/1 var(--serif); letter-spacing: -1.5px; }
+.admin-kpi small { font-size: 10px; color: var(--muted); }
+.admin-kpi-accent { background: var(--green); border-color: var(--green); }
+.admin-kpi-accent span, .admin-kpi-accent small { color: var(--ink); }
+.admin-subtitle { font: 600 17px var(--serif); letter-spacing: -.5px; margin: 0 0 12px; }
+.admin-occupancy { display: flex; flex-direction: column; border-top: 1px solid var(--line); margin-bottom: 28px; }
+.admin-occupancy-row { display: grid; grid-template-columns: minmax(0, 1.3fr) minmax(0, 2fr) 110px; gap: 14px; align-items: center; padding: 11px 0; border-bottom: 1px solid var(--line); }
+.admin-occupancy-name { display: flex; flex-direction: column; gap: 2px; font-size: 12px; }
+.admin-occupancy-name span { font-size: 10px; color: var(--muted); }
+.admin-bar { height: 8px; background: var(--line); border-radius: 4px; overflow: hidden; }
+.admin-bar div { height: 100%; background: var(--dark); border-radius: 4px; }
+.admin-occupancy-value { font-size: 11px; text-align: right; font-variant-numeric: tabular-nums; }
+.admin-bookings-heading { display: flex; justify-content: space-between; align-items: center; gap: 12px; flex-wrap: wrap; }
+.admin-filter { display: flex; border: 1px solid var(--line); margin-bottom: 12px; }
+.admin-filter button { border: 0; background: var(--white); padding: 7px 11px; font-size: 10px; cursor: pointer; }
+.admin-filter button.selected { background: var(--dark); color: var(--white); }
+.admin-table-wrap { overflow-x: auto; }
+.admin-table { width: 100%; border-collapse: collapse; font-size: 11px; }
+.admin-table th { text-align: left; font-size: 10px; color: var(--muted); font-weight: 600; padding: 8px 10px; border-bottom: 1px solid var(--line); }
+.admin-table td { padding: 10px; border-bottom: 1px solid var(--line); vertical-align: top; }
+.admin-table td strong { display: block; }
+.admin-table td span { font-size: 10px; color: var(--muted); }
+.admin-status { display: inline-block; padding: 3px 8px; border-radius: 10px; font-size: 10px; }
+.admin-table td .admin-status-booked { background: var(--green); color: var(--ink); }
+.admin-table td .admin-status-cancelled { background: var(--line); color: var(--muted); }
+.admin-empty { padding: 20px 0; font-size: 11px; color: var(--muted); border-top: 1px solid var(--line); margin-bottom: 20px; }
+@media (max-width: 760px) {
+  .admin-kpis { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .admin-occupancy-row { grid-template-columns: 1fr; gap: 6px; }
+  .admin-occupancy-value { text-align: left; }
+}
