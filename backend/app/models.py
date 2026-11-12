@@ -1,10 +1,12 @@
 from datetime import datetime, timezone
+from decimal import Decimal
 
 from sqlalchemy import (
     CheckConstraint,
     DateTime,
     ForeignKey,
     Integer,
+    Numeric,
     String,
     Text,
     UniqueConstraint,
@@ -65,6 +67,10 @@ class GymClass(Base):
     capacity: Mapped[int] = mapped_column(Integer)
     booked_count: Mapped[int] = mapped_column(Integer, default=0)
     location: Mapped[str] = mapped_column(String(120), default="")
+    # Payment (Week 11): price of one place in this class, in KZT. 0 = free class.
+    price: Mapped[Decimal] = mapped_column(
+        Numeric(10, 2), default=0, server_default="0"
+    )
     bookings: Mapped[list["Booking"]] = relationship(
         back_populates="gym_class", cascade="all, delete-orphan"
     )
@@ -92,6 +98,43 @@ class Booking(Base):
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utc_now)
     user: Mapped[User] = relationship(back_populates="bookings")
     gym_class: Mapped[GymClass] = relationship(back_populates="bookings")
+    # Payment (Week 11): a booking has zero or one payment (1 : 0..1).
+    payment: Mapped["Payment | None"] = relationship(
+        back_populates="booking", uselist=False, cascade="all, delete-orphan"
+    )
+
+
+class Payment(Base):
+    """Payment (Week 11, Gulnaz): one payment for one booking.
+
+    The payment belongs to a user THROUGH the booking (payment.booking.user),
+    so user_id is not stored a second time. Demo payment only: card numbers
+    are never stored.
+    """
+
+    __tablename__ = "payments"
+    __table_args__ = (
+        UniqueConstraint("booking_id", name="uq_payments_booking"),
+        CheckConstraint("amount > 0", name="ck_payments_amount_positive"),
+        CheckConstraint("method IN ('card', 'kaspi', 'cash')", name="ck_payments_method"),
+        CheckConstraint(
+            "status IN ('pending', 'paid', 'failed', 'refunded')",
+            name="ck_payments_status",
+        ),
+    )
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    booking_id: Mapped[int] = mapped_column(
+        ForeignKey("bookings.id", ondelete="CASCADE"), index=True
+    )
+    amount: Mapped[Decimal] = mapped_column(Numeric(10, 2))
+    currency: Mapped[str] = mapped_column(String(3), default="KZT")
+    method: Mapped[str] = mapped_column(String(20), default="card")
+    status: Mapped[str] = mapped_column(String(20), default="pending")
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utc_now)
+    paid_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+
+    booking: Mapped[Booking] = relationship(back_populates="payment")
 
 
 class RevokedToken(Base):
@@ -99,4 +142,3 @@ class RevokedToken(Base):
 
     jti: Mapped[str] = mapped_column(String(64), primary_key=True)
     expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
-

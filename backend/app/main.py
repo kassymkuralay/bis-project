@@ -10,6 +10,7 @@ from sqlalchemy.orm import Session, joinedload
 
 from app import models
 from app.admin_overview import router as admin_overview_router
+from app.payments import refund_booking_payment, router as payments_router
 from app.auth import CurrentUser, DbSession, read_token, require_roles
 from app.config import CORS_ORIGINS
 from app.database import Base, engine
@@ -55,6 +56,7 @@ app.add_middleware(
     allow_headers=["Authorization", "Content-Type"],
 )
 app.include_router(admin_overview_router)
+app.include_router(payments_router)
 
 
 def issue_token(user: User) -> TokenOut:
@@ -262,6 +264,7 @@ def cancel_booking(class_id: int, db: DbSession, user: CurrentUser) -> None:
             )
         )
     )
+    refund_booking_payment(db, booking.id)  # Payment (Week 11): paid -> refunded
     db.commit()
     return None
 
@@ -563,4 +566,3 @@ def delete_user(user_id: int, db: DbSession, admin: Admins) -> None:
     db.delete(user)
     db.commit()
     return None
-
