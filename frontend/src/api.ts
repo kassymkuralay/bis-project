@@ -3,6 +3,9 @@ import type {
   Booking,
   ClassDraft,
   GymClass,
+  MyBookingPayment,
+  PaymentMethod,
+  PaymentRecord,
   Role,
   Trainer,
   TrainerDraft,
@@ -90,7 +93,17 @@ export const api = {
     request<User>("/api/admin/users/" + userId, token, json("PATCH", { role })),
   deleteUser: (token: string, userId: number) =>
     request<void>("/api/admin/users/" + userId, token, json("DELETE")),
+  // ---- Payment (Week 11, Gulnaz) ----
+  myPayments: (token: string) =>
+    request<MyBookingPayment[]>("/api/me/payments", token),
+  pay: (token: string, bookingId: number, method: PaymentMethod) =>
+    request<PaymentRecord>(
+      "/api/payments",
+      token,
+      json("POST", { booking_id: bookingId, method }),
+    ),
+  adminPayments: (token: string) =>
+    request<PaymentRecord[]>("/api/admin/payments", token),
 };
 
 export { ApiError };
-

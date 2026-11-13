@@ -2,6 +2,8 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { FormEvent, MouseEvent } from "react";
 import { api, ApiError } from "./api";
 import AdminOverview from "./AdminOverview";
+import AdminPayments from "./AdminPayments";
+import PaymentBox from "./PaymentBox";
 import { messages } from "./i18n";
 import type {
   AuthResult,
@@ -9,6 +11,7 @@ import type {
   ClassDraft,
   GymClass,
   Language,
+  MyBookingPayment,
   Role,
   Trainer,
   TrainerDraft,
@@ -103,6 +106,7 @@ function App() {
   const [trainersLoading, setTrainersLoading] = useState(false);
   const [bookings, setBookings] = useState<Booking[]>([]);
   const [bookingsLoading, setBookingsLoading] = useState(false);
+  const [payments, setPayments] = useState<MyBookingPayment[]>([]);
   const [users, setUsers] = useState<User[]>([]);
   const [authMode, setAuthMode] = useState<AuthMode>("login");
   const [search, setSearch] = useState("");
@@ -183,6 +187,10 @@ function App() {
     () => new Set(bookings.map((booking) => booking.gym_class.id)),
     [bookings],
   );
+  const paymentByBooking = useMemo(
+    () => new Map(payments.map((payment) => [payment.booking_id, payment])),
+    [payments],
+  );
   const upcomingBookings = useMemo(
     () =>
       bookings
@@ -223,7 +231,14 @@ function App() {
   const loadBookings = useCallback(async (activeToken: string) => {
     setBookingsLoading(true);
     try {
-      setBookings(await api.bookings(activeToken));
+      // Bookings and their payment state are loaded together, so after every
+      // book / cancel / pay the "My Bookings" page shows the real status.
+      const [items, paymentItems] = await Promise.all([
+        api.bookings(activeToken),
+        api.myPayments(activeToken).catch(() => [] as MyBookingPayment[]),
+      ]);
+      setBookings(items);
+      setPayments(paymentItems);
     } catch (reason) {
       setError(errorMessage(reason, languageRef.current));
     } finally {
@@ -394,6 +409,7 @@ function App() {
       setToken("");
       setUser(null);
       setBookings([]);
+      setPayments([]);
       setProfileDraft({ name: "", email: "" });
       setProfileEditing(false);
       setProfileError("");
@@ -971,6 +987,13 @@ function App() {
                     language={language}
                     t={t}
                     busy={busy}
+                    token={token}
+                    payment={paymentByBooking.get(booking.id)}
+                    onPaid={(message) => {
+                      setDashboardError("");
+                      setDashboardNotice(message);
+                      void loadBookings(token);
+                    }}
                     onCancel={() => void toggleBooking(booking.gym_class, "dashboard")}
                   />
                 ))}
@@ -1191,6 +1214,7 @@ function App() {
         )}
 
         {page === "home" && isAdmin && token && <AdminOverview token={token} language={language} />}
+        {page === "home" && isAdmin && token && <AdminPayments token={token} language={language} />}
 
         {page === "home" && isAdmin && (
           <section className="management-section people-section">
@@ -1251,6 +1275,9 @@ function DashboardBookingCard(props: {
   language: Language;
   t: Record<string, string>;
   busy: boolean;
+  token: string;
+  payment?: MyBookingPayment;
+  onPaid: (message: string) => void;
   onCancel: () => void;
 }) {
   const { booking, language, t } = props;
@@ -1289,6 +1316,15 @@ function DashboardBookingCard(props: {
               ? t.statusCancelled
               : t.statusUnknown}
         </span>
+        {props.payment && (
+          <PaymentBox
+            token={props.token}
+            payment={props.payment}
+            language={language}
+            disabled={props.busy}
+            onPaid={props.onPaid}
+          />
+        )}
         <button
           className="book-button is-booked dashboard-cancel-button"
           onClick={props.onCancel}
@@ -1433,4 +1469,3 @@ function roleLabel(role: Role, t: Record<string, string>): string {
 }
 
 export default App;
-

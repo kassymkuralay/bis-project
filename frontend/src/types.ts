@@ -45,6 +45,36 @@ export interface Booking {
   gym_class: GymClass;
 }
 
+// ---- Payment (Week 11, Gulnaz) ----
+export type PaymentMethod = "card" | "kaspi" | "cash";
+export type PaymentStatus = "unpaid" | "free" | "pending" | "paid" | "failed" | "refunded";
+
+/** GET /api/me/payments - one active booking with its payment state */
+export interface MyBookingPayment {
+  booking_id: number;
+  gym_class_id: number;
+  class_title: string;
+  starts_at: string;
+  price: string; // Decimal from the backend arrives as a string, e.g. "3000.00"
+  payment_status: PaymentStatus;
+  paid_at: string | null;
+}
+
+/** POST /api/payments and GET /api/admin/payments */
+export interface PaymentRecord {
+  id: number;
+  booking_id: number;
+  member_name: string;
+  member_email: string;
+  class_title: string;
+  amount: string;
+  currency: string;
+  method: PaymentMethod;
+  status: PaymentStatus;
+  created_at: string;
+  paid_at: string | null;
+}
+
 export interface AuthResult {
   access_token: string;
   token_type: string;
@@ -61,4 +91,3 @@ export interface ClassDraft {
   capacity: number;
   location: string;
 }
-
