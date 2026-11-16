@@ -87,7 +87,11 @@ function formatDate(iso: string, language: Language): string {
   });
 }
 
-export default function AdminOverview(props: { token: string; language: Language }) {
+export default function AdminOverview(props: {
+  token: string;
+  language: Language;
+  view: "dashboard" | "bookings";
+}) {
   const t = labels[props.language];
   const [overview, setOverview] = useState<Overview | null>(null);
   const [bookings, setBookings] = useState<AdminBooking[]>([]);
@@ -96,18 +100,17 @@ export default function AdminOverview(props: { token: string; language: Language
 
   const load = useCallback(async () => {
     try {
-      const query = filter ? "?status=" + filter : "";
-      const [nextOverview, nextBookings] = await Promise.all([
-        getJson<Overview>("/api/admin/overview", props.token),
-        getJson<AdminBooking[]>("/api/admin/bookings" + query, props.token),
-      ]);
-      setOverview(nextOverview);
-      setBookings(nextBookings);
+      if (props.view === "dashboard") {
+        setOverview(await getJson<Overview>("/api/admin/overview", props.token));
+      } else {
+        const query = filter ? "?status=" + filter : "";
+        setBookings(await getJson<AdminBooking[]>("/api/admin/bookings" + query, props.token));
+      }
       setError("");
     } catch {
       setError(t.loadError);
     }
-  }, [filter, props.token, t.loadError]);
+  }, [filter, props.token, props.view, t.loadError]);
 
   useEffect(() => {
     void load();
@@ -118,14 +121,14 @@ export default function AdminOverview(props: { token: string; language: Language
       <div className="management-heading">
         <div>
           <div className="section-kicker"><span>00</span> / Admin</div>
-          <h2>{t.title}<span className="heading-period">.</span></h2>
+          <h2>{props.view === "dashboard" ? t.title : t.allBookings}<span className="heading-period">.</span></h2>
         </div>
         <button type="button" className="admin-refresh" onClick={() => void load()}>{t.refresh} ↻</button>
       </div>
 
       {error && <div className="admin-error">{error}</div>}
 
-      {overview && (
+      {props.view === "dashboard" && overview && (
         <>
           <div className="admin-kpis">
             <div className="admin-kpi">
@@ -180,47 +183,51 @@ export default function AdminOverview(props: { token: string; language: Language
         </>
       )}
 
-      <div className="admin-bookings-heading">
-        <h3 className="admin-subtitle">{t.allBookings}</h3>
-        <div className="admin-filter" role="group" aria-label={t.status}>
-          {(["", "booked", "cancelled"] as StatusFilter[]).map((value) => (
-            <button
-              type="button"
-              key={value || "all"}
-              className={filter === value ? "selected" : ""}
-              onClick={() => setFilter(value)}
-            >
-              {value === "" ? t.all : value === "booked" ? t.booked : t.cancelledStatus}
-            </button>
-          ))}
-        </div>
-      </div>
-      {bookings.length === 0 ? <div className="admin-empty">{t.empty}</div> : (
-        <div className="admin-table-wrap">
-          <table className="admin-table">
-            <thead>
-              <tr>
-                <th>{t.member}</th><th>{t.gymClass}</th><th>{t.trainer}</th>
-                <th>{t.date}</th><th>{t.status}</th>
-              </tr>
-            </thead>
-            <tbody>
-              {bookings.map((booking) => (
-                <tr key={booking.id}>
-                  <td><strong>{booking.member_name}</strong><span>{booking.member_email}</span></td>
-                  <td>{booking.class_title}</td>
-                  <td>{booking.trainer}</td>
-                  <td>{formatDate(booking.class_starts_at, props.language)}</td>
-                  <td>
-                    <span className={"admin-status admin-status-" + booking.status}>
-                      {booking.status === "booked" ? t.booked : t.cancelledStatus}
-                    </span>
-                  </td>
-                </tr>
+      {props.view === "bookings" && (
+        <>
+          <div className="admin-bookings-heading">
+            <h3 className="admin-subtitle">{t.allBookings}</h3>
+            <div className="admin-filter" role="group" aria-label={t.status}>
+              {(["", "booked", "cancelled"] as StatusFilter[]).map((value) => (
+                <button
+                  type="button"
+                  key={value || "all"}
+                  className={filter === value ? "selected" : ""}
+                  onClick={() => setFilter(value)}
+                >
+                  {value === "" ? t.all : value === "booked" ? t.booked : t.cancelledStatus}
+                </button>
               ))}
-            </tbody>
-          </table>
-        </div>
+            </div>
+          </div>
+          {bookings.length === 0 ? <div className="admin-empty">{t.empty}</div> : (
+            <div className="admin-table-wrap">
+              <table className="admin-table">
+                <thead>
+                  <tr>
+                    <th>{t.member}</th><th>{t.gymClass}</th><th>{t.trainer}</th>
+                    <th>{t.date}</th><th>{t.status}</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {bookings.map((booking) => (
+                    <tr key={booking.id}>
+                      <td><strong>{booking.member_name}</strong><span>{booking.member_email}</span></td>
+                      <td>{booking.class_title}</td>
+                      <td>{booking.trainer}</td>
+                      <td>{formatDate(booking.class_starts_at, props.language)}</td>
+                      <td>
+                        <span className={"admin-status admin-status-" + booking.status}>
+                          {booking.status === "booked" ? t.booked : t.cancelledStatus}
+                        </span>
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          )}
+        </>
       )}
     </section>
   );

@@ -1,5 +1,6 @@
 export type Role = "member" | "staff" | "admin";
 export type Language = "en" | "ru" | "kk";
+export type AuthMode = "login" | "register";
 
 export interface User {
   id: number;
