@@ -1,12 +1,18 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { FormEvent, MouseEvent } from "react";
 import { api, ApiError } from "./api";
+import AppLayout from "./AppLayout";
+import type { AppPage, NavigationItem } from "./AppLayout";
+import ClassesPage from "./ClassesPage";
 import AdminOverview from "./AdminOverview";
 import AdminPayments from "./AdminPayments";
-import PaymentBox from "./PaymentBox";
+import DashboardPage from "./DashboardPage";
+import MemberBookingsPage from "./MemberBookingsPage";
+import MemberPaymentsPage from "./MemberPaymentsPage";
 import { messages } from "./i18n";
 import type {
   AuthResult,
+  AuthMode,
   Booking,
   ClassDraft,
   GymClass,
@@ -18,17 +24,21 @@ import type {
   User,
 } from "./types";
 
-type AuthMode = "login" | "register";
-type AppPage = "home" | "bookings" | "profile" | "trainers";
 type PersonDraft = { name: string; email: string; password: string; role: Role };
 
 const TOKEN_KEY = "gym-booking-token";
 const LANGUAGE_KEY = "gym-booking-language";
 const appPagePath: Record<AppPage, string> = {
-  home: "/",
+  dashboard: "/dashboard",
+  classes: "/classes",
   bookings: "/bookings",
   profile: "/profile",
   trainers: "/trainers",
+  manageClasses: "/manage/classes",
+  users: "/admin/users",
+  adminBookings: "/admin/bookings",
+  payments: "/payments",
+  adminPayments: "/admin/payments",
 };
 const emptyClass: ClassDraft = {
   title: "",
@@ -57,16 +67,32 @@ function localDateTime(isoDate: string): string {
   );
 }
 
-function getDateLocale(language: Language): string {
-  return language === "en" ? "en-US" : language === "ru" ? "ru-RU" : "kk-KZ";
+function localDateKey(isoDate: string): string {
+  const date = new Date(isoDate);
+  if (Number.isNaN(date.getTime())) return "";
+  const year = date.getFullYear();
+  const month = String(date.getMonth() + 1).padStart(2, "0");
+  const day = String(date.getDate()).padStart(2, "0");
+  return `${year}-${month}-${day}`;
 }
 
-function pageFromPath(pathname: string): AppPage {
+function pageFromPath(pathname: string, hash = ""): AppPage {
   const normalizedPath = pathname.replace(/\/+$/, "") || "/";
+  if (normalizedPath === "/classes" || normalizedPath === "/schedule") return "classes";
   if (normalizedPath === "/bookings") return "bookings";
   if (normalizedPath === "/profile") return "profile";
   if (normalizedPath === "/trainers") return "trainers";
-  return "home";
+  if (normalizedPath === "/manage/classes" || normalizedPath === "/manage-classes") return "manageClasses";
+  if (normalizedPath === "/admin/users" || normalizedPath === "/users") return "users";
+  if (normalizedPath === "/admin/bookings") return "adminBookings";
+  if (normalizedPath === "/payments") return "payments";
+  if (normalizedPath === "/admin/payments") return "adminPayments";
+  if (normalizedPath === "/dashboard" || normalizedPath === "/") {
+    if (hash === "#schedule") return "classes";
+    if (hash === "#studio-tools") return "manageClasses";
+    return "dashboard";
+  }
+  return "dashboard";
 }
 
 function localizeStoredMessage(message: string, from: Language, to: Language): string {
@@ -98,7 +124,7 @@ function App() {
   const languageRef = useRef(language);
   const previousLanguageRef = useRef(language);
   languageRef.current = language;
-  const [page, setPage] = useState<AppPage>(() => pageFromPath(window.location.pathname));
+  const [page, setPage] = useState<AppPage>(() => pageFromPath(window.location.pathname, window.location.hash));
   const [token, setToken] = useState(() => localStorage.getItem(TOKEN_KEY) ?? "");
   const [user, setUser] = useState<User | null>(null);
   const [classes, setClasses] = useState<GymClass[]>([]);
@@ -110,6 +136,8 @@ function App() {
   const [users, setUsers] = useState<User[]>([]);
   const [authMode, setAuthMode] = useState<AuthMode>("login");
   const [search, setSearch] = useState("");
+  const [classDateFilter, setClassDateFilter] = useState("");
+  const [classTrainerFilter, setClassTrainerFilter] = useState("");
   const [peopleSearch, setPeopleSearch] = useState("");
   const [authName, setAuthName] = useState("");
   const [authEmail, setAuthEmail] = useState("");
@@ -130,6 +158,7 @@ function App() {
   const [notice, setNotice] = useState("");
   const [dashboardError, setDashboardError] = useState("");
   const [dashboardNotice, setDashboardNotice] = useState("");
+  const [paymentNotice, setPaymentNotice] = useState("");
   const [profileDraft, setProfileDraft] = useState({ name: "", email: "" });
   const [profileEditing, setProfileEditing] = useState(false);
   const [profileBusy, setProfileBusy] = useState(false);
@@ -150,11 +179,64 @@ function App() {
   const t = messages[language];
   const isManager = user?.role === "staff" || user?.role === "admin";
   const isAdmin = user?.role === "admin";
+  const pageTitle = page === "dashboard" ? t.dashboard
+    : page === "classes" ? t.classes
+      : page === "bookings" ? t.myBookings
+        : page === "profile" ? t.myProfile
+          : page === "trainers" ? t.trainers
+            : page === "manageClasses" ? t.classEditor
+              : page === "users" ? t.users
+                : page === "adminBookings" ? t.allBookings
+                  : t.payments;
+  const pageAccessAllowed = canAccessPage(page);
+  const navigation = useMemo<NavigationItem[]>(() => {
+    const base: NavigationItem[] = [
+      { page: "dashboard", label: t.dashboard, href: appPagePath.dashboard },
+      { page: "classes", label: t.classes, href: appPagePath.classes },
+    ];
+    if (user?.role === "member") {
+      return [
+        ...base,
+        { page: "bookings", label: t.myBookings, href: appPagePath.bookings },
+        { page: "profile", label: t.myProfile, href: appPagePath.profile },
+        { page: "payments", label: t.payments, href: appPagePath.payments },
+      ];
+    }
+    if (user?.role === "staff") {
+      return [
+        ...base,
+        { page: "manageClasses", label: t.classEditor, href: appPagePath.manageClasses },
+        { page: "trainers", label: t.trainers, href: appPagePath.trainers },
+        { page: "profile", label: t.myProfile, href: appPagePath.profile },
+      ];
+    }
+    if (user?.role === "admin") {
+      return [
+        ...base,
+        { page: "users", label: t.users, href: appPagePath.users },
+        { page: "manageClasses", label: t.classEditor, href: appPagePath.manageClasses },
+        { page: "adminBookings", label: t.allBookings, href: appPagePath.adminBookings },
+        { page: "adminPayments", label: t.payments, href: appPagePath.adminPayments },
+        { page: "trainers", label: t.trainers, href: appPagePath.trainers },
+        { page: "profile", label: t.myProfile, href: appPagePath.profile },
+      ];
+    }
+    return base;
+  }, [t.allBookings, t.classEditor, t.classes, t.dashboard, t.myBookings, t.myProfile, t.payments, t.trainers, t.users, user?.role]);
 
-  function navigateToPage(nextPage: AppPage, scrollTarget?: string) {
+  function canAccessPage(targetPage: AppPage): boolean {
+    if (targetPage === "dashboard" || targetPage === "classes") return true;
+    if (!user) return false;
+    if (targetPage === "profile" || targetPage === "bookings" || targetPage === "payments") return true;
+    if (targetPage === "trainers" || targetPage === "manageClasses") return isManager;
+    return isAdmin;
+  }
+
+  function navigateToPage(nextPage: AppPage, scrollTarget?: string, replace = false) {
     const nextPath = appPagePath[nextPage];
     if (window.location.pathname !== nextPath || window.location.hash) {
-      window.history.pushState({}, "", nextPath);
+      if (replace) window.history.replaceState({}, "", nextPath);
+      else window.history.pushState({}, "", nextPath);
     }
     setPage(nextPage);
     if (scrollTarget) {
@@ -169,27 +251,23 @@ function App() {
   function handlePageLink(event: MouseEvent<HTMLAnchorElement>, nextPage: AppPage) {
     if (event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
     event.preventDefault();
-    if (nextPage !== "home" && !user) {
+    if (!canAccessPage(nextPage) && !user) {
       setAuthMode("login");
       setAuthError(t.loginRequired);
-      navigateToPage("home", "account-card");
+      navigateToPage("dashboard", "account-card");
+      return;
+    }
+    if (!canAccessPage(nextPage)) {
+      setError(t.errorNoPermission);
+      navigateToPage("dashboard");
       return;
     }
     navigateToPage(nextPage);
   }
 
-  function handleSectionLink(event: MouseEvent<HTMLAnchorElement>, sectionId: string) {
-    if (event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
-    event.preventDefault();
-    navigateToPage("home", sectionId);
-  }
   const bookedClassIds = useMemo(
     () => new Set(bookings.map((booking) => booking.gym_class.id)),
     [bookings],
-  );
-  const paymentByBooking = useMemo(
-    () => new Map(payments.map((payment) => [payment.booking_id, payment])),
-    [payments],
   );
   const upcomingBookings = useMemo(
     () =>
@@ -206,7 +284,20 @@ function App() {
         ),
     [bookings],
   );
-  const visibleClasses = classes;
+  const visibleClasses = useMemo(() => {
+    const selectedTrainer = trainers.find((trainer) => String(trainer.id) === classTrainerFilter);
+    const selectedTrainerName = selectedTrainer?.full_name.trim().toLocaleLowerCase();
+
+    return classes
+      .filter((gymClass) => {
+        if (classDateFilter && localDateKey(gymClass.starts_at) !== classDateFilter) return false;
+        if (!classTrainerFilter) return true;
+        if (!selectedTrainer) return false;
+        if (gymClass.trainer_id != null) return String(gymClass.trainer_id) === classTrainerFilter;
+        return gymClass.trainer.trim().toLocaleLowerCase() === selectedTrainerName;
+      })
+      .sort((first, second) => Date.parse(first.starts_at) - Date.parse(second.starts_at));
+  }, [classDateFilter, classTrainerFilter, classes, trainers]);
 
   const loadClasses = useCallback(async (phrase: string) => {
     try {
@@ -267,6 +358,7 @@ function App() {
     setNotice((current) => localizeStoredMessage(current, previousLanguage, language));
     setDashboardError((current) => localizeStoredMessage(current, previousLanguage, language));
     setDashboardNotice((current) => localizeStoredMessage(current, previousLanguage, language));
+    setPaymentNotice((current) => localizeStoredMessage(current, previousLanguage, language));
     setProfileError((current) => localizeStoredMessage(current, previousLanguage, language));
     setProfileNotice((current) => localizeStoredMessage(current, previousLanguage, language));
     setTrainerError((current) => localizeStoredMessage(current, previousLanguage, language));
@@ -277,41 +369,52 @@ function App() {
   useEffect(() => {
     localStorage.setItem(LANGUAGE_KEY, language);
     document.documentElement.lang = language === "kk" ? "kk-KZ" : language;
-    document.title =
-      page === "bookings"
-        ? t.bookingsPageTitle
-        : page === "profile"
-          ? t.profilePageTitle
-          : page === "trainers"
-            ? t.trainersPageTitle
-            : t.pageTitle;
+    document.title = page === "dashboard" ? t.dashboardPageTitle
+      : page === "classes" ? t.classesPageTitle
+        : page === "bookings" ? t.bookingsPageTitle
+          : page === "profile" ? t.profilePageTitle
+            : page === "trainers" ? t.trainersPageTitle
+              : page === "manageClasses" ? t.manageClassesPageTitle
+                : page === "users" ? t.usersPageTitle
+                  : page === "adminBookings" ? t.adminBookingsPageTitle
+                    : t.paymentsPageTitle;
     document
       .querySelector<HTMLMetaElement>('meta[name="description"]')
       ?.setAttribute("content", t.pageDescription);
-  }, [language, page, t.bookingsPageTitle, t.pageDescription, t.pageTitle, t.profilePageTitle, t.trainersPageTitle]);
+  }, [language, page, t.adminBookingsPageTitle, t.bookingsPageTitle, t.classesPageTitle, t.dashboardPageTitle, t.manageClassesPageTitle, t.pageDescription, t.paymentsPageTitle, t.profilePageTitle, t.trainersPageTitle, t.usersPageTitle]);
 
   useEffect(() => {
     function syncPageFromLocation() {
-      setPage(pageFromPath(window.location.pathname));
+      setPage(pageFromPath(window.location.pathname, window.location.hash));
     }
     window.addEventListener("popstate", syncPageFromLocation);
     return () => window.removeEventListener("popstate", syncPageFromLocation);
   }, []);
 
   useEffect(() => {
-    if ((page === "bookings" || page === "profile" || page === "trainers") && !loading && !user) {
-      setAuthMode("login");
-      setAuthError(t.loginRequired);
-      navigateToPage("home", "account-card");
-    }
-  }, [loading, page, t.loginRequired, user]);
+    const legacyHashTargets: Record<string, { page: AppPage; elementId: string }> = {
+      "#account-card": { page: "dashboard", elementId: "account-card" },
+      "#schedule": { page: "classes", elementId: "schedule" },
+      "#studio-tools": { page: "manageClasses", elementId: "studio-tools" },
+    };
+    const target = legacyHashTargets[window.location.hash];
+    if (!target || target.page !== page) return;
+    window.requestAnimationFrame(() =>
+      document.getElementById(target.elementId)?.scrollIntoView({ behavior: "smooth", block: "start" }),
+    );
+  }, [page, user]);
 
   useEffect(() => {
-    if (page === "trainers" && !loading && user && !isManager) {
+    if (loading || pageAccessAllowed) return;
+    if (!user) {
+      setAuthMode("login");
+      setAuthError(t.loginRequired);
+      navigateToPage("dashboard", "account-card", true);
+    } else {
       setError(t.errorNoPermission);
-      navigateToPage("home");
+      navigateToPage("dashboard", undefined, true);
     }
-  }, [isManager, loading, page, t.errorNoPermission, user]);
+  }, [loading, pageAccessAllowed, t.errorNoPermission, t.loginRequired, user]);
 
   useEffect(() => {
     let active = true;
@@ -354,12 +457,8 @@ function App() {
   }, [isAdmin, loadPeople, peopleSearch, token]);
 
   useEffect(() => {
-    if (isManager) {
-      void loadTrainers();
-    } else {
-      setTrainers([]);
-    }
-  }, [isManager, loadTrainers]);
+    void loadTrainers();
+  }, [loadTrainers]);
 
   function storeSession(result: AuthResult) {
     localStorage.setItem(TOKEN_KEY, result.access_token);
@@ -375,6 +474,7 @@ function App() {
     setAuthError("");
     setDashboardError("");
     setDashboardNotice("");
+    setPaymentNotice("");
     void loadBookings(result.access_token);
   }
 
@@ -418,7 +518,8 @@ function App() {
       setNotice("");
       setDashboardError("");
       setDashboardNotice("");
-      navigateToPage("home");
+      setPaymentNotice("");
+      navigateToPage("dashboard");
     }
   }
 
@@ -464,7 +565,9 @@ function App() {
     if (!token) {
       showError(t.signInToBook + ".");
       showNotice("");
-      document.getElementById("account-card")?.scrollIntoView({ behavior: "smooth" });
+      setAuthMode("login");
+      setAuthError(t.loginRequired);
+      navigateToPage("dashboard", "account-card");
       return;
     }
     const isCancellation = bookedClassIds.has(gymClass.id);
@@ -507,7 +610,7 @@ function App() {
       location: gymClass.location,
     });
     setShowClassForm(true);
-    document.getElementById("studio-tools")?.scrollIntoView({ behavior: "smooth" });
+    navigateToPage("manageClasses");
   }
 
   function startNewClass() {
@@ -689,324 +792,114 @@ function App() {
   }
 
   return (
-    <div className="app-shell">
-      <header className="topbar">
-        <a className="brand" href="/" onClick={(event) => handlePageLink(event, "home")} aria-label={t.brandHome}>
-          <span className="brand-mark"><span /></span>
-          <span>form <i>&amp;</i> field</span>
-        </a>
-        <nav className="topbar-actions" aria-label={t.pageActions}>
-          <div className="primary-navigation">
-            <a
-              className={"nav-link" + (page === "home" ? " active" : "")}
-              href="/"
-              aria-current={page === "home" ? "page" : undefined}
-              onClick={(event) => handlePageLink(event, "home")}
-            >{t.home}</a>
-            {isManager && (
-              <a
-                className="nav-link"
-                href="/#studio-tools"
-                onClick={(event) => handleSectionLink(event, "studio-tools")}
-              >{t.classEditor}</a>
-            )}
-            <a
-              className={"nav-link" + (page === "bookings" ? " active" : "")}
-              href={appPagePath.bookings}
-              aria-current={page === "bookings" ? "page" : undefined}
-              onClick={(event) => handlePageLink(event, "bookings")}
-            >{t.myBookings}</a>
-            <a
-              className={"nav-link" + (page === "profile" ? " active" : "")}
-              href={appPagePath.profile}
-              aria-current={page === "profile" ? "page" : undefined}
-              onClick={(event) => handlePageLink(event, "profile")}
-            >{t.myProfile}</a>
-            {isManager && (
-              <a
-                className={"nav-link" + (page === "trainers" ? " active" : "")}
-                href={appPagePath.trainers}
-                aria-current={page === "trainers" ? "page" : undefined}
-                onClick={(event) => handlePageLink(event, "trainers")}
-              >{t.trainers}</a>
-            )}
-          </div>
-          <div className="language-switch" aria-label={t.language}>
-            <button
-              className={language === "en" ? "selected" : ""}
-              onClick={() => setLanguage("en")}
-              aria-label={t.english}
-              aria-pressed={language === "en"}
-              type="button"
-            >EN</button>
-            <span />
-            <button
-              className={language === "ru" ? "selected" : ""}
-              onClick={() => setLanguage("ru")}
-              aria-label={t.russian}
-              aria-pressed={language === "ru"}
-              type="button"
-            >RU</button>
-            <span />
-            <button
-              className={language === "kk" ? "selected" : ""}
-              onClick={() => setLanguage("kk")}
-              aria-label={t.kazakh}
-              aria-pressed={language === "kk"}
-              type="button"
-            >KZ</button>
-          </div>
-          {user ? (
-            <div className="signed-in nav-account">
-              <span className="avatar">{user.name.slice(0, 1).toUpperCase()}</span>
-              <span className="signed-in-name">{user.name.split(" ")[0]}</span>
-              <button className="text-button nav-logout" onClick={() => void signOut()} disabled={busy}>
-                {t.logout}
-              </button>
-            </div>
-          ) : (
-            <a className="nav-cta nav-account" href="/#account-card" onClick={(event) => handleSectionLink(event, "account-card")}>{t.login}</a>
-          )}
-        </nav>
-      </header>
+    <AppLayout
+      page={page}
+      pageTitle={pageTitle}
+      navigation={navigation}
+      user={user}
+      language={language}
+      t={t}
+      busy={busy}
+      onNavigate={handlePageLink}
+      onLanguageChange={setLanguage}
+      onLogout={() => void signOut()}
+      onLogin={() => {
+        setAuthMode("login");
+        setAuthError("");
+        navigateToPage("dashboard", "account-card");
+      }}
+    >
+        {page === "dashboard" && (
+          <DashboardPage
+            user={user}
+            token={token}
+            bookings={bookings}
+            upcomingCount={upcomingBookings.length}
+            classes={classes}
+            trainers={trainers}
+            language={language}
+            t={t}
+            busy={busy}
+            authMode={authMode}
+            authName={authName}
+            authEmail={authEmail}
+            authPassword={authPassword}
+            authError={authError}
+            onAuthModeChange={setAuthMode}
+            onAuthNameChange={setAuthName}
+            onAuthEmailChange={setAuthEmail}
+            onAuthPasswordChange={setAuthPassword}
+            onAuthErrorClear={() => setAuthError("")}
+            onSubmitAuth={(event) => void submitAuth(event)}
+            onNavigate={(targetPage) => navigateToPage(targetPage)}
+          />
+        )}
 
-      <main>
-        {page === "home" && (
-          <>
-        <section className="hero">
-          <div className="hero-copy">
-            <div className="eyebrow"><span className="eyebrow-line" />{t.eyebrow}</div>
-            <h1>
-              {t.titleLine1}<br />
-              {t.titleLine2} <em>{t.titleAccent}</em>
-            </h1>
-            <p className="hero-intro">{t.intro}</p>
-            <a className="hero-link" href="#schedule">
-              <span className="hero-link-icon">↓</span>
-              {t.schedule}
-            </a>
-            <div className="hero-note">
-              <span className="note-spark">✳</span>
-              <span>01 / {t.heroNote}</span>
-            </div>
-          </div>
-          <div className="hero-image" role="img" aria-label={t.heroImageAlt}>
-            <div className="image-caption"><span className="caption-dot" /> {t.heroImageCaption}</div>
-            <div className="hero-sticker">
-              <span className="sticker-top">{t.stickerTop}</span>
-              <span className="sticker-mark">↗</span>
-              <span className="sticker-bottom">{t.stickerBottom}</span>
-            </div>
-          </div>
-          <div className="hero-index">{t.heroIndex}</div>
-        </section>
-
-        <section className="booking-layout" id="schedule">
-          <div className="schedule-column">
-            <div className="section-heading">
-              <div>
-                <div className="section-kicker"><span>01</span> / {t.studio}</div>
-                <h2>{t.schedule}<span className="heading-period">.</span></h2>
-                <p>{t.scheduleNote}</p>
-              </div>
-              <div className="schedule-date">
-                <span className="date-dot" />
-                <span>{new Intl.DateTimeFormat(getDateLocale(language), { weekday: "long", month: "short", day: "numeric" }).format(new Date())}</span>
-              </div>
-            </div>
-
-            <div className="schedule-controls">
-              <label className="search-box">
-                <span className="search-icon" aria-hidden="true">
-                  <svg viewBox="0 0 20 20" fill="none"><circle cx="8.8" cy="8.8" r="5.9" /><path d="m13.2 13.2 4 4" /></svg>
-                </span>
-                <input
-                  type="search"
-                  value={search}
-                  onChange={(event) => setSearch(event.target.value)}
-                  placeholder={t.searchPlaceholder}
-                  aria-label={t.searchPlaceholder}
-                />
-                <span className="search-shortcut">⌕</span>
-              </label>
-              {user && (
-                <div className="view-switch">
-                  <button className="active" type="button" onClick={() => setSearch("")}>{t.allClasses}</button>
-                  <button type="button" onClick={() => navigateToPage("bookings")}>
-                    {t.myBookings}<span className="booking-count">{bookings.length}</span>
-                  </button>
-                </div>
-              )}
-            </div>
-
-            {error && <div className="message message-error" role="alert" aria-atomic="true"><span aria-hidden="true">!</span>{error}<button onClick={() => setError("")} aria-label={t.dismissMessage}>×</button></div>}
-            {notice && <div className="message message-success" role="status" aria-live="polite" aria-atomic="true"><span aria-hidden="true">✓</span>{notice}<button onClick={() => setNotice("")} aria-label={t.dismissMessage}>×</button></div>}
-
-            {loading ? (
-              <div className="empty-state"><span className="loading-dot" />{t.loading}</div>
-            ) : visibleClasses.length === 0 ? (
-              <div className="empty-state">
-                <span className="empty-symbol">✳</span>
-                <strong>{search ? t.noResults : t.noClasses}</strong>
-                <span>{search ? "" : t.noClassesHint}</span>
-              </div>
-            ) : (
-              <div className="class-list">
-                {visibleClasses.map((gymClass, index) => (
-                  <ClassCard
-                    key={gymClass.id}
-                    gymClass={gymClass}
-                    language={language}
-                    t={t}
-                    booked={bookedClassIds.has(gymClass.id)}
-                    loggedIn={Boolean(user)}
-                    manager={Boolean(isManager)}
-                    busy={busy}
-                    index={index}
-                    onBook={() => void toggleBooking(gymClass)}
-                    onEdit={() => editClass(gymClass)}
-                    onDelete={() => void removeClass(gymClass.id)}
-                  />
-                ))}
-              </div>
-            )}
-            <div className="schedule-foot"><span className="foot-dash" /> {t.footer} <span className="foot-dash" /></div>
-          </div>
-
-          <aside className="side-column">
-            <section className="account-card" id="account-card">
-              <div className="card-topline"><span className="card-orbit">✳</span><span>{user ? t.welcome : t.accountPrompt}</span></div>
-              {user ? (
-                <div className="profile-block">
-                  <div className="profile-avatar">{user.name.slice(0, 1).toUpperCase()}</div>
-                  <h3>{user.name}</h3>
-                  <p>{user.email}</p>
-                  <span className={"role-tag role-" + user.role}>{roleLabel(user.role, t)}</span>
-                  <div className="profile-rule" />
-                  <div className="profile-stat"><span>{t.myBookings}</span><strong>{bookings.length.toString().padStart(2, "0")}</strong></div>
-                  <a className="dashboard-jump" href={appPagePath.bookings} onClick={(event) => handlePageLink(event, "bookings")}>{t.openDashboard}<span>↓</span></a>
-                  <button className="signout-button" onClick={() => void signOut()} disabled={busy}>{t.logout}<span>↗</span></button>
-                </div>
-              ) : (
-                <>
-                  <h3>{authMode === "login" ? t.welcome : t.join}<br /><em>{t.joinSubtitle}</em></h3>
-                  <p className="account-subtext">{authMode === "login" ? t.accountPrompt : t.authRegisterPrompt}</p>
-                  <div className="auth-tabs">
-                    <button className={authMode === "login" ? "active" : ""} onClick={() => { setAuthMode("login"); setAuthError(""); setError(""); }}>{t.login}</button>
-                    <button className={authMode === "register" ? "active" : ""} onClick={() => { setAuthMode("register"); setAuthError(""); setError(""); }}>{t.register}</button>
-                  </div>
-                  {authError && (
-                    <div className="message message-error auth-message" role="alert" aria-atomic="true">
-                      <span aria-hidden="true">!</span>
-                      <span className="auth-message-text">{authError}</span>
-                      <button onClick={() => setAuthError("")} aria-label={t.dismissMessage}>×</button>
-                    </div>
-                  )}
-                  <form className="auth-form" onSubmit={(event) => void submitAuth(event)}>
-                    {authMode === "register" && (
-                      <label>{t.fullName}<input required minLength={2} maxLength={100} value={authName} onChange={(event) => setAuthName(event.target.value)} placeholder={t.yourName} autoComplete="name" /></label>
-                    )}
-                    <label>{t.email}<input required type="email" maxLength={254} value={authEmail} onChange={(event) => setAuthEmail(event.target.value)} placeholder="you@example.com" autoComplete="email" /></label>
-                    <label>{t.password}<input required minLength={authMode === "register" ? 10 : 1} maxLength={128} type="password" value={authPassword} onChange={(event) => setAuthPassword(event.target.value)} autoComplete={authMode === "login" ? "current-password" : "new-password"} /></label>
-                    {authMode === "register" && <span className="form-hint">{t.passwordHint}</span>}
-                    <button className="submit-button" type="submit" disabled={busy}>
-                      {busy ? "…" : authMode === "login" ? t.login : t.register}<span>↗</span>
-                    </button>
-                  </form>
-                  <div className="secure-note"><span>⌑</span> {t.privateDetails}</div>
-                </>
-              )}
-              <div className="card-corner">FF / 01</div>
-            </section>
-
-            <div className="quote-card">
-              <span className="quote-mark">“</span>
-              <blockquote>{t.quote}</blockquote>
-              <div className="quote-credit"><span /> {t.quoteCredit}</div>
-            </div>
-          </aside>
-        </section>
-          </>
+        {page === "classes" && (
+          <ClassesPage
+            classes={visibleClasses}
+            language={language}
+            t={t}
+            search={search}
+            trainers={trainers}
+            trainersLoading={trainersLoading}
+            dateFilter={classDateFilter}
+            trainerFilter={classTrainerFilter}
+            loading={loading}
+            busy={busy}
+            loggedIn={Boolean(user)}
+            manager={false}
+            managementMode={false}
+            bookedClassIds={bookedClassIds}
+            error={error}
+            notice={notice}
+            onSearchChange={setSearch}
+            onDateFilterChange={setClassDateFilter}
+            onTrainerFilterChange={setClassTrainerFilter}
+            onClearFilters={() => {
+              setSearch("");
+              setClassDateFilter("");
+              setClassTrainerFilter("");
+            }}
+            onClearError={() => setError("")}
+            onClearNotice={() => setNotice("")}
+            onBook={(gymClass) => void toggleBooking(gymClass)}
+            onEdit={editClass}
+            onDelete={(classId) => void removeClass(classId)}
+          />
         )}
 
         {page === "bookings" && user && (
-          <section className="member-dashboard" id="member-dashboard" aria-labelledby="dashboard-title">
-            <div className="dashboard-heading">
-              <div>
-                <div className="section-kicker"><span>02</span> / {t.myBookings}</div>
-                <h2 id="dashboard-title">{t.dashboardTitle}<span className="heading-period">.</span></h2>
-                <p>{t.dashboardIntro}</p>
-              </div>
-              <a className="outline-button dashboard-schedule-link" href="/#schedule" onClick={(event) => handleSectionLink(event, "schedule")}>{t.browseClasses}<span>↗</span></a>
-            </div>
+          <MemberBookingsPage
+            bookings={upcomingBookings}
+            totalCount={bookings.length}
+            loading={bookingsLoading}
+            busy={busy}
+            language={language}
+            t={t}
+            error={dashboardError}
+            notice={dashboardNotice}
+            onClearError={() => setDashboardError("")}
+            onClearNotice={() => setDashboardNotice("")}
+            onBrowseClasses={() => navigateToPage("classes")}
+            onCancel={(booking) => void toggleBooking(booking.gym_class, "dashboard")}
+          />
+        )}
 
-            <div className="dashboard-stats">
-              <article className="dashboard-stat">
-                <span>{t.totalBookings}</span>
-                <strong>{bookings.length}</strong>
-                <small>{t.activeBookingsNote}</small>
-              </article>
-              <article className="dashboard-stat dashboard-stat-light">
-                <span>{t.upcomingClasses}</span>
-                <strong>{upcomingBookings.length}</strong>
-                <small>{t.upcomingCountNote}</small>
-              </article>
-            </div>
-
-            <div className="dashboard-list-heading">
-              <div>
-                <h3>{t.upcomingClasses}</h3>
-                <p>{t.upcomingListNote}</p>
-              </div>
-              <span className="dashboard-list-count">{String(upcomingBookings.length).padStart(2, "0")}</span>
-            </div>
-
-            {dashboardError && (
-              <div className="message message-error" role="alert" aria-atomic="true">
-                <span aria-hidden="true">!</span>
-                {dashboardError}
-                <button onClick={() => setDashboardError("")} aria-label={t.dismissMessage}>×</button>
-              </div>
-            )}
-            {dashboardNotice && (
-              <div className="message message-success" role="status" aria-live="polite" aria-atomic="true">
-                <span aria-hidden="true">✓</span>
-                {dashboardNotice}
-                <button onClick={() => setDashboardNotice("")} aria-label={t.dismissMessage}>×</button>
-              </div>
-            )}
-
-            {bookingsLoading ? (
-              <div className="dashboard-empty" role="status" aria-live="polite">{t.loading}</div>
-            ) : upcomingBookings.length > 0 ? (
-              <div className="dashboard-booking-list">
-                {upcomingBookings.map((booking) => (
-                  <DashboardBookingCard
-                    key={booking.id}
-                    booking={booking}
-                    language={language}
-                    t={t}
-                    busy={busy}
-                    token={token}
-                    payment={paymentByBooking.get(booking.id)}
-                    onPaid={(message) => {
-                      setDashboardError("");
-                      setDashboardNotice(message);
-                      void loadBookings(token);
-                    }}
-                    onCancel={() => void toggleBooking(booking.gym_class, "dashboard")}
-                  />
-                ))}
-              </div>
-            ) : (
-              <div className="dashboard-empty">
-                <span className="empty-symbol" aria-hidden="true">✳</span>
-                <strong>{bookings.length === 0 ? t.noBookings : t.noUpcomingBookings}</strong>
-                <span>{bookings.length === 0 ? t.noBookingsHint : t.noUpcomingHint}</span>
-                <a className="dashboard-empty-link" href="/#schedule" onClick={(event) => handleSectionLink(event, "schedule")}>{t.browseClasses}<span>↗</span></a>
-              </div>
-            )}
-          </section>
+        {page === "payments" && user && (
+          <MemberPaymentsPage
+            payments={payments}
+            token={token}
+            language={language}
+            t={t}
+            loading={bookingsLoading}
+            busy={busy}
+            notice={paymentNotice}
+            onPaid={(message) => {
+              setPaymentNotice(message);
+              void loadBookings(token);
+            }}
+          />
         )}
 
         {page === "profile" && user && (
@@ -1088,7 +981,7 @@ function App() {
           </section>
         )}
 
-        {(page === "bookings" || page === "profile" || page === "trainers") && !user && loading && (
+        {(page === "bookings" || page === "profile" || page === "trainers" || page === "manageClasses" || page === "users" || page === "adminBookings" || page === "payments" || page === "adminPayments") && !user && loading && (
           <div className="protected-page-loading" role="status" aria-live="polite">{t.loading}</div>
         )}
 
@@ -1162,7 +1055,8 @@ function App() {
           </section>
         )}
 
-        {page === "home" && isManager && (
+        {page === "manageClasses" && user && isManager && (
+          <>
           <section className="management-section" id="studio-tools">
             <div className="management-heading">
               <div>
@@ -1171,6 +1065,8 @@ function App() {
               </div>
               {!showClassForm && <button className="outline-button" onClick={startNewClass}>+ {t.newClass}</button>}
             </div>
+            {error && <div className="message message-error" role="alert" aria-atomic="true"><span aria-hidden="true">!</span>{error}<button type="button" onClick={() => setError("")} aria-label={t.dismissMessage}>×</button></div>}
+            {notice && <div className="message message-success" role="status" aria-live="polite" aria-atomic="true"><span aria-hidden="true">✓</span>{notice}<button type="button" onClick={() => setNotice("")} aria-label={t.dismissMessage}>×</button></div>}
             <p className="management-copy">{t.roleHelp}</p>
             {showClassForm && (
               <form className="editor-form" onSubmit={(event) => void saveClass(event)}>
@@ -1211,19 +1107,53 @@ function App() {
               </form>
             )}
           </section>
+          <ClassesPage
+            classes={visibleClasses}
+            language={language}
+            t={t}
+            search={search}
+            trainers={trainers}
+            trainersLoading={trainersLoading}
+            dateFilter={classDateFilter}
+            trainerFilter={classTrainerFilter}
+            loading={loading}
+            busy={busy}
+            loggedIn={Boolean(user)}
+            manager={true}
+            managementMode={true}
+            bookedClassIds={bookedClassIds}
+            error=""
+            notice=""
+            onSearchChange={setSearch}
+            onDateFilterChange={setClassDateFilter}
+            onTrainerFilterChange={setClassTrainerFilter}
+            onClearFilters={() => {
+              setSearch("");
+              setClassDateFilter("");
+              setClassTrainerFilter("");
+            }}
+            onClearError={() => setError("")}
+            onClearNotice={() => setNotice("")}
+            onBook={(gymClass) => void toggleBooking(gymClass)}
+            onEdit={editClass}
+            onDelete={(classId) => void removeClass(classId)}
+          />
+          </>
         )}
 
-        {page === "home" && isAdmin && token && <AdminOverview token={token} language={language} />}
-        {page === "home" && isAdmin && token && <AdminPayments token={token} language={language} />}
+        {page === "adminBookings" && isAdmin && token && <AdminOverview token={token} language={language} view="bookings" />}
+        {page === "adminPayments" && isAdmin && token && <AdminPayments token={token} language={language} />}
 
-        {page === "home" && isAdmin && (
+        {page === "users" && isAdmin && (
           <section className="management-section people-section">
             <div className="management-heading">
               <div>
                 <div className="section-kicker"><span>{user ? "04" : "03"}</span> / {t.roleAdmin}</div>
-                <h2>{t.members}<span className="heading-period">.</span></h2>
+                <h2>{t.users}<span className="heading-period">.</span></h2>
               </div>
             </div>
+            {error && <div className="message message-error" role="alert" aria-atomic="true"><span aria-hidden="true">!</span>{error}<button type="button" onClick={() => setError("")} aria-label={t.dismissMessage}>×</button></div>}
+            {notice && <div className="message message-success" role="status" aria-live="polite" aria-atomic="true"><span aria-hidden="true">✓</span>{notice}<button type="button" onClick={() => setNotice("")} aria-label={t.dismissMessage}>×</button></div>}
             <form className="person-create-form" onSubmit={(event) => void createPerson(event)}>
               <div className="person-form-title"><span className="small-plus">+</span><strong>{t.addPerson}</strong></div>
               <div className="person-create-grid">
@@ -1259,139 +1189,7 @@ function App() {
             )}
           </section>
         )}
-      </main>
-
-      <footer className="footer">
-        <a className="brand footer-brand" href="#"><span className="brand-mark"><span /></span><span>form <i>&amp;</i> field</span></a>
-        <span>{t.footer}</span>
-        <span>{t.footerLocation}</span>
-      </footer>
-    </div>
-  );
-}
-
-function DashboardBookingCard(props: {
-  booking: Booking;
-  language: Language;
-  t: Record<string, string>;
-  busy: boolean;
-  token: string;
-  payment?: MyBookingPayment;
-  onPaid: (message: string) => void;
-  onCancel: () => void;
-}) {
-  const { booking, language, t } = props;
-  const gymClass = booking.gym_class;
-  const startsAt = new Date(gymClass.starts_at);
-  const locale = getDateLocale(language);
-  const date = new Intl.DateTimeFormat(locale, {
-    weekday: "short",
-    month: "short",
-    day: "numeric",
-    year: "numeric",
-  }).format(startsAt);
-  const time = new Intl.DateTimeFormat(locale, {
-    hour: "2-digit",
-    minute: "2-digit",
-  }).format(startsAt);
-
-  return (
-    <article className="dashboard-booking">
-      <div className="dashboard-booking-mark" aria-hidden="true">✳</div>
-      <div className="dashboard-booking-main">
-        <div className="dashboard-booking-kicker">{t.upcomingClasses}</div>
-        <h4>{gymClass.title}</h4>
-        <div className="dashboard-booking-facts">
-          <span><strong>{t.trainer}:</strong> {gymClass.trainer}</span>
-          <span><strong>{t.startTime}:</strong> <time dateTime={gymClass.starts_at}>{date} · {time}</time></span>
-          <span><strong>{t.location}:</strong> {gymClass.location || t.location}</span>
-        </div>
-      </div>
-      <div className="dashboard-booking-actions">
-        <span className="dashboard-booking-status">
-          <span aria-hidden="true" />
-          {booking.status === "booked"
-            ? t.statusBooked
-            : booking.status === "cancelled"
-              ? t.statusCancelled
-              : t.statusUnknown}
-        </span>
-        {props.payment && (
-          <PaymentBox
-            token={props.token}
-            payment={props.payment}
-            language={language}
-            disabled={props.busy}
-            onPaid={props.onPaid}
-          />
-        )}
-        <button
-          className="book-button is-booked dashboard-cancel-button"
-          onClick={props.onCancel}
-          disabled={props.busy}
-          aria-label={t.cancel + ": " + gymClass.title}
-        >
-          {t.cancel}<span aria-hidden="true">×</span>
-        </button>
-      </div>
-    </article>
-  );
-}
-
-function ClassCard(props: {
-  gymClass: GymClass;
-  language: Language;
-  t: Record<string, string>;
-  booked: boolean;
-  loggedIn: boolean;
-  manager: boolean;
-  busy: boolean;
-  index: number;
-  onBook: () => void;
-  onEdit: () => void;
-  onDelete: () => void;
-}) {
-  const { gymClass, language, t } = props;
-  const start = new Date(gymClass.starts_at);
-  const dateLocale = getDateLocale(language);
-  const day = new Intl.DateTimeFormat(dateLocale, { day: "2-digit" }).format(start);
-  const month = new Intl.DateTimeFormat(dateLocale, { month: "short" }).format(start).replace(".", "").toUpperCase();
-  const time = new Intl.DateTimeFormat(dateLocale, { hour: "2-digit", minute: "2-digit" }).format(start);
-  const full = gymClass.remaining_capacity <= 0;
-  return (
-    <article className="class-card">
-      <div className="class-date">
-        <span>{month}</span>
-        <strong>{day}</strong>
-        <small>{time}</small>
-      </div>
-      <div className="class-info">
-        <div className="class-index">{t.classIndex} / {String(props.index + 1).padStart(2, "0")}</div>
-        <h3>{gymClass.title}</h3>
-        <p>{gymClass.description || t.defaultClassDescription}</p>
-        <div className="class-meta">
-          <span className="trainer-avatar">{gymClass.trainer.slice(0, 1).toUpperCase()}</span>
-          <span>{gymClass.trainer}</span><i />
-          <span>{gymClass.duration_minutes} {t.minutes}</span><i />
-          <span>{gymClass.location || t.location}</span>
-        </div>
-      </div>
-      <div className="class-action">
-        <span className={"availability " + (full ? "unavailable" : "")}>
-          <span className="availability-dot" />
-          {full ? t.full : gymClass.remaining_capacity + " " + t.spaces}
-        </span>
-        <button
-          className={"book-button " + (props.booked ? "is-booked" : "")}
-          onClick={props.onBook}
-          disabled={props.busy || (full && !props.booked)}
-        >
-          {props.booked ? t.cancel : props.loggedIn ? t.book : t.signInToBook}
-          <span>{props.booked ? "×" : "↗"}</span>
-        </button>
-        {props.manager && <div className="class-admin-actions"><button onClick={props.onEdit}>{t.editClass}</button><button onClick={props.onDelete}>{t.delete}</button></div>}
-      </div>
-    </article>
+    </AppLayout>
   );
 }
 
