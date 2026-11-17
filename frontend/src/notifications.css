@@ -1,0 +1,58 @@
+/* Styles for the notifications page and sidebar badge (owner: Nazym). Uses the app's color tokens. */
+
+/* Page container: same width and spacing as the Payments page */
+.notifications-page { max-width: 1070px; min-height: 60vh; margin: 0 auto; padding: 38px 0 60px; }
+@media (max-width: 760px) { .notifications-page { padding: 28px 0 42px; } }
+
+/* Sidebar badge with the unread count */
+.sidebar-badge { margin-left: auto; min-width: 20px; height: 20px; padding: 0 6px; display: inline-grid; place-items: center; border-radius: 10px; background: var(--green); color: var(--ink); font-size: 10px; font-weight: 700; }
+
+/* Header summary: "2 unread" + mark all */
+.notifications-summary { display: flex; align-items: center; gap: 14px; flex-wrap: wrap; }
+.notifications-count { font-size: 10px; color: var(--muted); letter-spacing: .4px; }
+.notifications-count.has-unread { padding: 5px 10px; border-radius: 12px; background: var(--green); color: var(--ink); font-weight: 700; }
+.notifications-mark-all { gap: 12px; }
+
+/* Notification cards */
+.notification-cards { list-style: none; margin: 0; padding: 0; display: grid; gap: 10px; }
+.notification-card { position: relative; display: grid; grid-template-columns: 40px minmax(0, 1fr) auto; gap: 16px; align-items: center; padding: 18px 20px; border: 1px solid var(--line); background: var(--white); transition: border-color .16s ease; }
+.notification-card.is-unread { border-left: 3px solid var(--green); padding-left: 18px; }
+.notification-card:not(.is-unread) { background: #fafaf6; }
+.notification-card:not(.is-unread) .notification-main { opacity: .72; }
+
+.notification-icon { width: 40px; height: 40px; display: grid; place-items: center; border-radius: 50%; background: #eef1e6; color: var(--ink); }
+.notification-icon svg { width: 18px; height: 18px; }
+.kind-booking_confirmed .notification-icon { background: var(--green); }
+.kind-payment_confirmed .notification-icon { background: var(--dark); color: var(--green); }
+.kind-booking_cancelled .notification-icon { background: #f6e3df; color: #9a3b2c; }
+.kind-class_changed .notification-icon { background: #fff1cc; color: #7a5a00; }
+
+.notification-main { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
+.notification-title-row { display: flex; align-items: center; gap: 8px; }
+.notification-title-row strong { font: 600 15px var(--serif); letter-spacing: -.3px; }
+.notification-new { padding: 2px 7px; border-radius: 9px; background: var(--green); color: var(--ink); font-size: 9px; font-weight: 700; text-transform: uppercase; letter-spacing: .5px; }
+.notification-class { font-size: 12px; color: var(--ink); }
+.notification-meta { display: flex; gap: 14px; flex-wrap: wrap; font-size: 10px; color: var(--muted); }
+
+.notification-side { display: flex; flex-direction: column; align-items: flex-end; gap: 6px; }
+.notification-side time { font-size: 10px; color: var(--muted); white-space: nowrap; }
+.notification-read { font-size: 10px; text-decoration: underline; }
+
+@media (max-width: 760px) {
+  .notification-card { grid-template-columns: 36px minmax(0, 1fr); }
+  .notification-side { grid-column: 2; align-items: flex-start; flex-direction: row; gap: 14px; }
+}
+
+/* Pop-up toast: top-right corner, visible for 5 seconds */
+.notification-toast { position: fixed; top: 22px; right: 22px; z-index: 50; width: min(360px, calc(100vw - 32px)); display: grid; grid-template-columns: 40px minmax(0, 1fr) 24px; gap: 12px; align-items: center; padding: 14px 14px 16px; overflow: hidden; background: var(--dark); color: #fff; border-radius: 6px; box-shadow: 0 14px 34px rgba(17, 22, 18, .28); animation: notification-toast-in .28s ease-out; }
+.notification-toast-body { all: unset; cursor: pointer; display: flex; flex-direction: column; gap: 3px; min-width: 0; }
+.notification-toast-body strong { font: 600 14px var(--serif); display: flex; align-items: center; gap: 8px; }
+.notification-toast-body span { font-size: 12px; color: #c9cfc2; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.notification-toast-body small { font-size: 10px; color: var(--green); }
+.notification-toast-more { padding: 1px 6px; border-radius: 8px; background: var(--green); color: var(--ink); font-size: 9px; font-weight: 700; }
+.notification-toast-close { border: 0; background: transparent; color: #9aa593; font-size: 18px; line-height: 1; cursor: pointer; align-self: start; }
+.notification-toast-close:hover { color: #fff; }
+.notification-toast-timer { position: absolute; left: 0; bottom: 0; height: 3px; width: 100%; background: var(--green); transform-origin: left; animation: notification-toast-timer 5s linear forwards; }
+@keyframes notification-toast-in { from { opacity: 0; transform: translateY(-12px); } to { opacity: 1; transform: none; } }
+@keyframes notification-toast-timer { from { transform: scaleX(1); } to { transform: scaleX(0); } }
+@media (prefers-reduced-motion: reduce) { .notification-toast, .notification-toast-timer { animation: none; } }

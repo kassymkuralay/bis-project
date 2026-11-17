@@ -11,6 +11,7 @@ from sqlalchemy.orm import Session, joinedload
 from app import models
 from app.admin_overview import router as admin_overview_router
 from app.payments import refund_booking_payment, router as payments_router
+from app.notifications import notify, notify_class_change, router as notifications_router
 from app.auth import CurrentUser, DbSession, read_token, require_roles
 from app.config import CORS_ORIGINS
 from app.database import Base, engine
@@ -57,6 +58,7 @@ app.add_middleware(
 )
 app.include_router(admin_overview_router)
 app.include_router(payments_router)
+app.include_router(notifications_router)
 
 
 def issue_token(user: User) -> TokenOut:
@@ -223,6 +225,7 @@ def book_class(class_id: int, db: DbSession, user: CurrentUser) -> Booking:
             raise HTTPException(status_code=409, detail="You already booked this class.")
         booking = existing
 
+    notify(db, user.id, "booking_confirmed", gym_class)  # Notification (Week 12)
     try:
         db.commit()
     except IntegrityError as exc:
@@ -265,6 +268,7 @@ def cancel_booking(class_id: int, db: DbSession, user: CurrentUser) -> None:
         )
     )
     refund_booking_payment(db, booking.id)  # Payment (Week 11): paid -> refunded
+    notify(db, user.id, "booking_cancelled", db.get(GymClass, class_id))  # Notification (Week 12)
     db.commit()
     return None
 
@@ -463,6 +467,7 @@ def update_class(
                 status_code=409, detail="Capacity cannot be lower than existing bookings."
             )
         db.refresh(gym_class)
+    notify_class_change(db, gym_class, changes)  # Notification (Week 12)
     for field, value in changes.items():
         setattr(gym_class, field, value)
     db.commit()
