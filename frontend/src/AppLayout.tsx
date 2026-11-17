@@ -13,12 +13,14 @@ export type AppPage =
   | "users"
   | "adminBookings"
   | "payments"
-  | "adminPayments";
+  | "adminPayments"
+  | "notifications";
 
 export interface NavigationItem {
   page: AppPage;
   label: string;
   href: string;
+  badge?: number;
 }
 
 interface AppLayoutProps {
@@ -48,6 +50,7 @@ function Icon({ page }: { page: AppPage }) {
     adminBookings: <><path d="M5 4h14v17H5z" /><path d="M8 9h8M8 13h8M8 17h5" /></>,
     payments: <><rect x="3" y="5" width="18" height="14" rx="2" /><path d="M3 10h18M7 15h4" /></>,
     adminPayments: <><rect x="3" y="5" width="18" height="14" rx="2" /><path d="M3 10h18M7 15h4" /></>,
+    notifications: <><path d="M6 16v-5a6 6 0 0 1 12 0v5l1.5 2h-15z" /><path d="M10 20.5a2 2 0 0 0 4 0" /></>,
   };
 
   return <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round">{paths[page]}</svg>;
@@ -102,6 +105,7 @@ export default function AppLayout(props: AppLayoutProps) {
             >
               <Icon page={item.page} />
               <span>{item.label}</span>
+              {item.badge ? <span className="sidebar-badge" aria-label={`${item.badge}`}>{item.badge}</span> : null}
             </a>
           ))}
         </nav>

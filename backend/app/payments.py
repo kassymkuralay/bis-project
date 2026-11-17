@@ -18,6 +18,7 @@ from sqlalchemy.orm import Session, joinedload
 
 from app.auth import CurrentUser, DbSession, require_roles
 from app.models import Booking, Payment, User
+from app.notifications import notify
 
 router = APIRouter(prefix="/api", tags=["payments"])
 Admins = Annotated[User, Depends(require_roles("admin"))]
@@ -137,6 +138,7 @@ def pay_for_booking(payload: PaymentCreate, db: DbSession, user: CurrentUser) ->
         payment.status = "paid"
         payment.paid_at = now
 
+    notify(db, user.id, "payment_confirmed", booking.gym_class, amount=price)  # Notification (Week 12)
     try:
         db.commit()
     except IntegrityError as exc:

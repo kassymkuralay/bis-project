@@ -9,6 +9,7 @@ import AdminPayments from "./AdminPayments";
 import DashboardPage from "./DashboardPage";
 import MemberBookingsPage from "./MemberBookingsPage";
 import MemberPaymentsPage from "./MemberPaymentsPage";
+import NotificationsPanel, { NotificationToast, notificationsTitle, useUnreadNotifications } from "./NotificationsPanel";
 import { messages } from "./i18n";
 import type {
   AuthResult,
@@ -39,6 +40,7 @@ const appPagePath: Record<AppPage, string> = {
   adminBookings: "/admin/bookings",
   payments: "/payments",
   adminPayments: "/admin/payments",
+  notifications: "/notifications",
 };
 const emptyClass: ClassDraft = {
   title: "",
@@ -87,6 +89,7 @@ function pageFromPath(pathname: string, hash = ""): AppPage {
   if (normalizedPath === "/admin/bookings") return "adminBookings";
   if (normalizedPath === "/payments") return "payments";
   if (normalizedPath === "/admin/payments") return "adminPayments";
+  if (normalizedPath === "/notifications") return "notifications";
   if (normalizedPath === "/dashboard" || normalizedPath === "/") {
     if (hash === "#schedule") return "classes";
     if (hash === "#studio-tools") return "manageClasses";
@@ -187,9 +190,12 @@ function App() {
             : page === "manageClasses" ? t.classEditor
               : page === "users" ? t.users
                 : page === "adminBookings" ? t.allBookings
-                  : t.payments;
+                  : page === "notifications" ? notificationsTitle(language)
+                    : t.payments;
   const pageAccessAllowed = canAccessPage(page);
+  const [unreadNotifications, refreshUnreadNotifications] = useUnreadNotifications(user ? token : "", page);
   const navigation = useMemo<NavigationItem[]>(() => {
+    const notificationsItem: NavigationItem = { page: "notifications", label: notificationsTitle(language), href: appPagePath.notifications, badge: unreadNotifications };
     const base: NavigationItem[] = [
       { page: "dashboard", label: t.dashboard, href: appPagePath.dashboard },
       { page: "classes", label: t.classes, href: appPagePath.classes },
@@ -197,6 +203,7 @@ function App() {
     if (user?.role === "member") {
       return [
         ...base,
+        notificationsItem,
         { page: "bookings", label: t.myBookings, href: appPagePath.bookings },
         { page: "profile", label: t.myProfile, href: appPagePath.profile },
         { page: "payments", label: t.payments, href: appPagePath.payments },
@@ -205,6 +212,7 @@ function App() {
     if (user?.role === "staff") {
       return [
         ...base,
+        notificationsItem,
         { page: "manageClasses", label: t.classEditor, href: appPagePath.manageClasses },
         { page: "trainers", label: t.trainers, href: appPagePath.trainers },
         { page: "profile", label: t.myProfile, href: appPagePath.profile },
@@ -213,6 +221,7 @@ function App() {
     if (user?.role === "admin") {
       return [
         ...base,
+        notificationsItem,
         { page: "users", label: t.users, href: appPagePath.users },
         { page: "manageClasses", label: t.classEditor, href: appPagePath.manageClasses },
         { page: "adminBookings", label: t.allBookings, href: appPagePath.adminBookings },
@@ -222,12 +231,12 @@ function App() {
       ];
     }
     return base;
-  }, [t.allBookings, t.classEditor, t.classes, t.dashboard, t.myBookings, t.myProfile, t.payments, t.trainers, t.users, user?.role]);
+  }, [t.allBookings, t.classEditor, t.classes, t.dashboard, t.myBookings, t.myProfile, t.payments, t.trainers, t.users, user?.role, language, unreadNotifications]);
 
   function canAccessPage(targetPage: AppPage): boolean {
     if (targetPage === "dashboard" || targetPage === "classes") return true;
     if (!user) return false;
-    if (targetPage === "profile" || targetPage === "bookings" || targetPage === "payments") return true;
+    if (targetPage === "profile" || targetPage === "bookings" || targetPage === "payments" || targetPage === "notifications") return true;
     if (targetPage === "trainers" || targetPage === "manageClasses") return isManager;
     return isAdmin;
   }
@@ -884,6 +893,12 @@ function App() {
             onBrowseClasses={() => navigateToPage("classes")}
             onCancel={(booking) => void toggleBooking(booking.gym_class, "dashboard")}
           />
+        )}
+
+        <NotificationToast token={user ? token : ""} userId={user?.id ?? 0} language={language} page={page} unread={unreadNotifications} onOpen={() => navigateToPage("notifications")} />
+
+        {page === "notifications" && user && token && (
+          <NotificationsPanel token={token} language={language} onChange={refreshUnreadNotifications} />
         )}
 
         {page === "payments" && user && (
