@@ -4,11 +4,13 @@ import { api, ApiError } from "./api";
 import AppLayout from "./AppLayout";
 import type { AppPage, NavigationItem } from "./AppLayout";
 import ClassesPage from "./ClassesPage";
+import ClassDetailsModal from "./ClassDetailsModal";
 import AdminOverview from "./AdminOverview";
 import AdminPayments from "./AdminPayments";
 import DashboardPage from "./DashboardPage";
 import MemberBookingsPage from "./MemberBookingsPage";
 import MemberPaymentsPage from "./MemberPaymentsPage";
+import FeedbackPage from "./FeedbackPage";
 import NotificationsPanel, { NotificationToast, notificationsTitle, useUnreadNotifications } from "./NotificationsPanel";
 import { messages } from "./i18n";
 import type {
@@ -19,6 +21,7 @@ import type {
   GymClass,
   Language,
   MyBookingPayment,
+  PaymentHistoryItem,
   Role,
   Trainer,
   TrainerDraft,
@@ -33,7 +36,7 @@ const appPagePath: Record<AppPage, string> = {
   dashboard: "/dashboard",
   classes: "/classes",
   bookings: "/bookings",
-  profile: "/profile",
+  profile: "/account",
   trainers: "/trainers",
   manageClasses: "/manage/classes",
   users: "/admin/users",
@@ -41,6 +44,7 @@ const appPagePath: Record<AppPage, string> = {
   payments: "/payments",
   adminPayments: "/admin/payments",
   notifications: "/notifications",
+  support: "/support",
 };
 const emptyClass: ClassDraft = {
   title: "",
@@ -51,6 +55,7 @@ const emptyClass: ClassDraft = {
   duration_minutes: 45,
   capacity: 12,
   location: "",
+  price: 3000,
 };
 
 function localDateTime(isoDate: string): string {
@@ -82,7 +87,7 @@ function pageFromPath(pathname: string, hash = ""): AppPage {
   const normalizedPath = pathname.replace(/\/+$/, "") || "/";
   if (normalizedPath === "/classes" || normalizedPath === "/schedule") return "classes";
   if (normalizedPath === "/bookings") return "bookings";
-  if (normalizedPath === "/profile") return "profile";
+  if (normalizedPath === "/account" || normalizedPath === "/profile") return "profile";
   if (normalizedPath === "/trainers") return "trainers";
   if (normalizedPath === "/manage/classes" || normalizedPath === "/manage-classes") return "manageClasses";
   if (normalizedPath === "/admin/users" || normalizedPath === "/users") return "users";
@@ -90,6 +95,7 @@ function pageFromPath(pathname: string, hash = ""): AppPage {
   if (normalizedPath === "/payments") return "payments";
   if (normalizedPath === "/admin/payments") return "adminPayments";
   if (normalizedPath === "/notifications") return "notifications";
+  if (normalizedPath === "/support" || normalizedPath === "/feedback") return "support";
   if (normalizedPath === "/dashboard" || normalizedPath === "/") {
     if (hash === "#schedule") return "classes";
     if (hash === "#studio-tools") return "manageClasses";
@@ -136,11 +142,19 @@ function App() {
   const [bookings, setBookings] = useState<Booking[]>([]);
   const [bookingsLoading, setBookingsLoading] = useState(false);
   const [payments, setPayments] = useState<MyBookingPayment[]>([]);
+  const [paymentHistory, setPaymentHistory] = useState<PaymentHistoryItem[]>([]);
+  const [paymentHistoryLoading, setPaymentHistoryLoading] = useState(false);
+  const [paymentHistoryError, setPaymentHistoryError] = useState("");
   const [users, setUsers] = useState<User[]>([]);
   const [authMode, setAuthMode] = useState<AuthMode>("login");
   const [search, setSearch] = useState("");
   const [classDateFilter, setClassDateFilter] = useState("");
   const [classTrainerFilter, setClassTrainerFilter] = useState("");
+  const [classTypeFilter, setClassTypeFilter] = useState("");
+  const [classSortOrder, setClassSortOrder] = useState<"asc" | "desc">("asc");
+  const [selectedClass, setSelectedClass] = useState<GymClass | null>(null);
+  const [classDetailsLoading, setClassDetailsLoading] = useState(false);
+  const [classDetailsError, setClassDetailsError] = useState("");
   const [peopleSearch, setPeopleSearch] = useState("");
   const [authName, setAuthName] = useState("");
   const [authEmail, setAuthEmail] = useState("");
@@ -157,6 +171,7 @@ function App() {
   const [loading, setLoading] = useState(true);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
+  const [classesLoadError, setClassesLoadError] = useState("");
   const [authError, setAuthError] = useState("");
   const [notice, setNotice] = useState("");
   const [dashboardError, setDashboardError] = useState("");
@@ -167,11 +182,18 @@ function App() {
   const [profileBusy, setProfileBusy] = useState(false);
   const [profileError, setProfileError] = useState("");
   const [profileNotice, setProfileNotice] = useState("");
+  const [passwordDraft, setPasswordDraft] = useState({ current: "", next: "", confirm: "" });
+  const [deactivationPassword, setDeactivationPassword] = useState("");
+  const [securityBusy, setSecurityBusy] = useState(false);
+  const [securityError, setSecurityError] = useState("");
+  const [securityNotice, setSecurityNotice] = useState("");
   const [trainerDraft, setTrainerDraft] = useState<TrainerDraft>({
     full_name: "",
     specialization: "",
     experience: 0,
     description: "",
+    email: "",
+    phone: "",
   });
   const [editingTrainerId, setEditingTrainerId] = useState<number | null>(null);
   const [showTrainerForm, setShowTrainerForm] = useState(false);
@@ -185,17 +207,19 @@ function App() {
   const pageTitle = page === "dashboard" ? t.dashboard
     : page === "classes" ? t.classes
       : page === "bookings" ? t.myBookings
-        : page === "profile" ? t.myProfile
+        : page === "profile" ? t.myAccount
           : page === "trainers" ? t.trainers
             : page === "manageClasses" ? t.classEditor
               : page === "users" ? t.users
                 : page === "adminBookings" ? t.allBookings
                   : page === "notifications" ? notificationsTitle(language)
-                    : t.payments;
+                    : page === "support" ? t.support
+                      : t.payments;
   const pageAccessAllowed = canAccessPage(page);
   const [unreadNotifications, refreshUnreadNotifications] = useUnreadNotifications(user ? token : "", page);
   const navigation = useMemo<NavigationItem[]>(() => {
     const notificationsItem: NavigationItem = { page: "notifications", label: notificationsTitle(language), href: appPagePath.notifications, badge: unreadNotifications };
+    const supportItem: NavigationItem = { page: "support", label: t.support, href: appPagePath.support };
     const base: NavigationItem[] = [
       { page: "dashboard", label: t.dashboard, href: appPagePath.dashboard },
       { page: "classes", label: t.classes, href: appPagePath.classes },
@@ -204,8 +228,8 @@ function App() {
       return [
         ...base,
         notificationsItem,
+        supportItem,
         { page: "bookings", label: t.myBookings, href: appPagePath.bookings },
-        { page: "profile", label: t.myProfile, href: appPagePath.profile },
         { page: "payments", label: t.payments, href: appPagePath.payments },
       ];
     }
@@ -213,35 +237,36 @@ function App() {
       return [
         ...base,
         notificationsItem,
+        supportItem,
         { page: "manageClasses", label: t.classEditor, href: appPagePath.manageClasses },
         { page: "trainers", label: t.trainers, href: appPagePath.trainers },
-        { page: "profile", label: t.myProfile, href: appPagePath.profile },
       ];
     }
     if (user?.role === "admin") {
       return [
         ...base,
         notificationsItem,
+        supportItem,
         { page: "users", label: t.users, href: appPagePath.users },
         { page: "manageClasses", label: t.classEditor, href: appPagePath.manageClasses },
         { page: "adminBookings", label: t.allBookings, href: appPagePath.adminBookings },
         { page: "adminPayments", label: t.payments, href: appPagePath.adminPayments },
         { page: "trainers", label: t.trainers, href: appPagePath.trainers },
-        { page: "profile", label: t.myProfile, href: appPagePath.profile },
       ];
     }
     return base;
-  }, [t.allBookings, t.classEditor, t.classes, t.dashboard, t.myBookings, t.myProfile, t.payments, t.trainers, t.users, user?.role, language, unreadNotifications]);
+  }, [t.allBookings, t.classEditor, t.classes, t.dashboard, t.myBookings, t.payments, t.support, t.trainers, t.users, user?.role, language, unreadNotifications]);
 
   function canAccessPage(targetPage: AppPage): boolean {
     if (targetPage === "dashboard" || targetPage === "classes") return true;
     if (!user) return false;
-    if (targetPage === "profile" || targetPage === "bookings" || targetPage === "payments" || targetPage === "notifications") return true;
+    if (targetPage === "profile" || targetPage === "bookings" || targetPage === "payments" || targetPage === "notifications" || targetPage === "support") return true;
     if (targetPage === "trainers" || targetPage === "manageClasses") return isManager;
     return isAdmin;
   }
 
   function navigateToPage(nextPage: AppPage, scrollTarget?: string, replace = false) {
+    setSelectedClass(null);
     const nextPath = appPagePath[nextPage];
     if (window.location.pathname !== nextPath || window.location.hash) {
       if (replace) window.history.replaceState({}, "", nextPath);
@@ -296,25 +321,50 @@ function App() {
   const visibleClasses = useMemo(() => {
     const selectedTrainer = trainers.find((trainer) => String(trainer.id) === classTrainerFilter);
     const selectedTrainerName = selectedTrainer?.full_name.trim().toLocaleLowerCase();
+    const selectedType = classTypeFilter.trim().toLocaleLowerCase();
 
     return classes
       .filter((gymClass) => {
         if (classDateFilter && localDateKey(gymClass.starts_at) !== classDateFilter) return false;
-        if (!classTrainerFilter) return true;
-        if (!selectedTrainer) return false;
-        if (gymClass.trainer_id != null) return String(gymClass.trainer_id) === classTrainerFilter;
-        return gymClass.trainer.trim().toLocaleLowerCase() === selectedTrainerName;
+        if (classTrainerFilter) {
+          if (!selectedTrainer) return false;
+          if (gymClass.trainer_id != null && String(gymClass.trainer_id) !== classTrainerFilter) return false;
+          if (gymClass.trainer_id == null && gymClass.trainer.trim().toLocaleLowerCase() !== selectedTrainerName) return false;
+        }
+        if (selectedType && gymClass.class_type?.trim().toLocaleLowerCase() !== selectedType) return false;
+        return true;
       })
-      .sort((first, second) => Date.parse(first.starts_at) - Date.parse(second.starts_at));
-  }, [classDateFilter, classTrainerFilter, classes, trainers]);
+      .sort((first, second) => (Date.parse(first.starts_at) - Date.parse(second.starts_at)) * (classSortOrder === "asc" ? 1 : -1));
+  }, [classDateFilter, classSortOrder, classTrainerFilter, classTypeFilter, classes, trainers]);
+
+  const classTypes = useMemo(() =>
+    Array.from(new Set(classes.map((item) => item.class_type?.trim()).filter((value): value is string => Boolean(value))))
+      .sort((first, second) => first.localeCompare(second)),
+  [classes]);
 
   const loadClasses = useCallback(async (phrase: string) => {
     try {
       setClasses(await api.classes(phrase));
+      setClassesLoadError("");
     } catch (reason) {
-      setError(errorMessage(reason, languageRef.current));
+      const message = errorMessage(reason, languageRef.current);
+      setError(message);
+      setClassesLoadError(message);
     }
   }, []);
+
+  async function openClassDetails(gymClass: GymClass) {
+    setSelectedClass(gymClass);
+    setClassDetailsError("");
+    setClassDetailsLoading(true);
+    try {
+      setSelectedClass(await api.classDetails(gymClass.id));
+    } catch (reason) {
+      setClassDetailsError(errorMessage(reason, language));
+    } finally {
+      setClassDetailsLoading(false);
+    }
+  }
 
   const loadTrainers = useCallback(async () => {
     setTrainersLoading(true);
@@ -330,19 +380,28 @@ function App() {
 
   const loadBookings = useCallback(async (activeToken: string) => {
     setBookingsLoading(true);
+    setPaymentHistoryLoading(true);
     try {
+      let historyError = "";
       // Bookings and their payment state are loaded together, so after every
       // book / cancel / pay the "My Bookings" page shows the real status.
-      const [items, paymentItems] = await Promise.all([
+      const [items, paymentItems, historyItems] = await Promise.all([
         api.bookings(activeToken),
         api.myPayments(activeToken).catch(() => [] as MyBookingPayment[]),
+        api.paymentHistory(activeToken).catch((reason) => {
+          historyError = errorMessage(reason, languageRef.current);
+          return [] as PaymentHistoryItem[];
+        }),
       ]);
       setBookings(items);
       setPayments(paymentItems);
+      setPaymentHistory(historyItems);
+      setPaymentHistoryError(historyError);
     } catch (reason) {
       setError(errorMessage(reason, languageRef.current));
     } finally {
       setBookingsLoading(false);
+      setPaymentHistoryLoading(false);
     }
   }, []);
 
@@ -370,6 +429,8 @@ function App() {
     setPaymentNotice((current) => localizeStoredMessage(current, previousLanguage, language));
     setProfileError((current) => localizeStoredMessage(current, previousLanguage, language));
     setProfileNotice((current) => localizeStoredMessage(current, previousLanguage, language));
+    setSecurityError((current) => localizeStoredMessage(current, previousLanguage, language));
+    setSecurityNotice((current) => localizeStoredMessage(current, previousLanguage, language));
     setTrainerError((current) => localizeStoredMessage(current, previousLanguage, language));
     setTrainerNotice((current) => localizeStoredMessage(current, previousLanguage, language));
     previousLanguageRef.current = language;
@@ -381,16 +442,17 @@ function App() {
     document.title = page === "dashboard" ? t.dashboardPageTitle
       : page === "classes" ? t.classesPageTitle
         : page === "bookings" ? t.bookingsPageTitle
-          : page === "profile" ? t.profilePageTitle
+          : page === "profile" ? t.accountPageTitle
             : page === "trainers" ? t.trainersPageTitle
               : page === "manageClasses" ? t.manageClassesPageTitle
                 : page === "users" ? t.usersPageTitle
                   : page === "adminBookings" ? t.adminBookingsPageTitle
-                    : t.paymentsPageTitle;
+                    : page === "support" ? t.supportPageTitle
+                      : t.paymentsPageTitle;
     document
       .querySelector<HTMLMetaElement>('meta[name="description"]')
       ?.setAttribute("content", t.pageDescription);
-  }, [language, page, t.adminBookingsPageTitle, t.bookingsPageTitle, t.classesPageTitle, t.dashboardPageTitle, t.manageClassesPageTitle, t.pageDescription, t.paymentsPageTitle, t.profilePageTitle, t.trainersPageTitle, t.usersPageTitle]);
+  }, [language, page, t.accountPageTitle, t.adminBookingsPageTitle, t.bookingsPageTitle, t.classesPageTitle, t.dashboardPageTitle, t.manageClassesPageTitle, t.pageDescription, t.paymentsPageTitle, t.trainersPageTitle, t.usersPageTitle]);
 
   useEffect(() => {
     function syncPageFromLocation() {
@@ -506,7 +568,7 @@ function App() {
     }
   }
 
-  async function signOut() {
+  async function signOut(messageAfterSignOut = "") {
     const currentToken = token;
     setBusy(true);
     try {
@@ -523,11 +585,15 @@ function App() {
       setProfileEditing(false);
       setProfileError("");
       setProfileNotice("");
+      setSecurityError("");
+      setSecurityNotice("");
       setBusy(false);
       setNotice("");
       setDashboardError("");
       setDashboardNotice("");
       setPaymentNotice("");
+      setAuthMode("login");
+      setAuthError(messageAfterSignOut);
       navigateToPage("dashboard");
     }
   }
@@ -565,10 +631,48 @@ function App() {
     }
   }
 
+  async function submitPasswordChange(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (!token) return;
+    setSecurityError("");
+    setSecurityNotice("");
+    if (passwordDraft.next !== passwordDraft.confirm) {
+      setSecurityError(t.passwordMismatch);
+      return;
+    }
+    setSecurityBusy(true);
+    try {
+      await api.changePassword(token, passwordDraft.current, passwordDraft.next);
+      setPasswordDraft({ current: "", next: "", confirm: "" });
+      await signOut(t.passwordChangedPleaseLogin);
+    } catch (reason) {
+      setSecurityError(errorMessage(reason, language));
+    } finally {
+      setSecurityBusy(false);
+    }
+  }
+
+  async function submitAccountDeactivation(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (!token || !window.confirm(t.deactivateConfirm)) return;
+    setSecurityError("");
+    setSecurityNotice("");
+    setSecurityBusy(true);
+    try {
+      await api.deactivateAccount(token, deactivationPassword);
+      setDeactivationPassword("");
+      await signOut(t.accountDeactivated);
+    } catch (reason) {
+      setSecurityError(errorMessage(reason, language));
+    } finally {
+      setSecurityBusy(false);
+    }
+  }
+
   async function toggleBooking(
     gymClass: GymClass,
     feedbackArea: "schedule" | "dashboard" = "schedule",
-  ) {
+  ): Promise<boolean> {
     const showError = feedbackArea === "dashboard" ? setDashboardError : setError;
     const showNotice = feedbackArea === "dashboard" ? setDashboardNotice : setNotice;
     if (!token) {
@@ -577,10 +681,11 @@ function App() {
       setAuthMode("login");
       setAuthError(t.loginRequired);
       navigateToPage("dashboard", "account-card");
-      return;
+      return false;
     }
     const isCancellation = bookedClassIds.has(gymClass.id);
     setBusy(true);
+    if (selectedClass?.id === gymClass.id) setClassDetailsError("");
     showError("");
     showNotice("");
     try {
@@ -596,11 +701,22 @@ function App() {
           ".",
       );
       await refresh();
+      if (selectedClass?.id === gymClass.id) {
+        try {
+          setSelectedClass(await api.classDetails(gymClass.id));
+        } catch {
+          // Keep the selected class snapshot if refreshing the details fails.
+        }
+      }
+      return true;
     } catch (reason) {
       showNotice("");
-      showError(errorMessage(reason, language));
+      const message = errorMessage(reason, language);
+      showError(message);
+      if (selectedClass?.id === gymClass.id) setClassDetailsError(message);
       await loadClasses(search);
       await loadBookings(token);
+      return false;
     } finally {
       setBusy(false);
     }
@@ -617,6 +733,7 @@ function App() {
       duration_minutes: gymClass.duration_minutes,
       capacity: gymClass.capacity,
       location: gymClass.location,
+      price: Number(gymClass.price ?? 3000),
     });
     setShowClassForm(true);
     navigateToPage("manageClasses");
@@ -634,7 +751,10 @@ function App() {
     setBusy(true);
     setError("");
     try {
-      const payload = { ...classDraft, starts_at: new Date(classDraft.starts_at).toISOString() };
+      const payload = {
+        ...classDraft,
+        starts_at: new Date(classDraft.starts_at).toISOString(),
+      };
       if (editingClassId) await api.updateClass(token, editingClassId, payload);
       else await api.createClass(token, payload);
       setShowClassForm(false);
@@ -651,7 +771,7 @@ function App() {
 
   function startNewTrainer() {
     setEditingTrainerId(null);
-    setTrainerDraft({ full_name: "", specialization: "", experience: 0, description: "" });
+    setTrainerDraft({ full_name: "", specialization: "", experience: 0, description: "", email: "", phone: "" });
     setTrainerError("");
     setTrainerNotice("");
     setShowTrainerForm(true);
@@ -664,6 +784,8 @@ function App() {
       specialization: trainer.specialization,
       experience: trainer.experience,
       description: trainer.description ?? "",
+      email: trainer.email ?? "",
+      phone: trainer.phone ?? "",
     });
     setTrainerError("");
     setTrainerNotice("");
@@ -682,6 +804,8 @@ function App() {
       full_name: trainerDraft.full_name.trim(),
       specialization: trainerDraft.specialization.trim(),
       description: trainerDraft.description.trim(),
+      email: trainerDraft.email.trim().toLowerCase(),
+      phone: trainerDraft.phone.trim(),
     };
     try {
       if (editingTrainerId !== null) {
@@ -691,7 +815,7 @@ function App() {
       }
       setShowTrainerForm(false);
       setEditingTrainerId(null);
-      setTrainerDraft({ full_name: "", specialization: "", experience: 0, description: "" });
+      setTrainerDraft({ full_name: "", specialization: "", experience: 0, description: "", email: "", phone: "" });
       setTrainerNotice(t.trainerSaved);
       await loadTrainers();
     } catch (reason) {
@@ -776,7 +900,7 @@ function App() {
     setClassDraft((current) => ({
       ...current,
       [field]:
-        field === "capacity" || field === "duration_minutes"
+        field === "capacity" || field === "duration_minutes" || field === "price"
           ? Number(value)
           : value,
     }));
@@ -817,15 +941,27 @@ function App() {
         setAuthError("");
         navigateToPage("dashboard", "account-card");
       }}
+      onRegister={() => {
+        setAuthMode("register");
+        setAuthError("");
+        navigateToPage("dashboard", "account-card");
+      }}
+      onAccount={() => navigateToPage("profile")}
     >
         {page === "dashboard" && (
           <DashboardPage
             user={user}
             token={token}
             bookings={bookings}
+            upcomingBookings={upcomingBookings}
+            bookingsLoading={bookingsLoading}
             upcomingCount={upcomingBookings.length}
             classes={classes}
+            classesLoading={loading}
+            classesError={classesLoadError}
             trainers={trainers}
+            trainersLoading={trainersLoading}
+            trainersError={trainerError}
             language={language}
             t={t}
             busy={busy}
@@ -840,6 +976,11 @@ function App() {
             onAuthPasswordChange={setAuthPassword}
             onAuthErrorClear={() => setAuthError("")}
             onSubmitAuth={(event) => void submitAuth(event)}
+            onAuthAction={(mode) => {
+              setAuthMode(mode);
+              setAuthError("");
+              navigateToPage("dashboard", "account-card");
+            }}
             onNavigate={(targetPage) => navigateToPage(targetPage)}
           />
         )}
@@ -854,6 +995,9 @@ function App() {
             trainersLoading={trainersLoading}
             dateFilter={classDateFilter}
             trainerFilter={classTrainerFilter}
+            classTypes={classTypes}
+            typeFilter={classTypeFilter}
+            sortOrder={classSortOrder}
             loading={loading}
             busy={busy}
             loggedIn={Boolean(user)}
@@ -865,14 +1009,19 @@ function App() {
             onSearchChange={setSearch}
             onDateFilterChange={setClassDateFilter}
             onTrainerFilterChange={setClassTrainerFilter}
+            onTypeFilterChange={setClassTypeFilter}
+            onSortChange={setClassSortOrder}
             onClearFilters={() => {
               setSearch("");
               setClassDateFilter("");
               setClassTrainerFilter("");
+              setClassTypeFilter("");
+              setClassSortOrder("asc");
             }}
             onClearError={() => setError("")}
             onClearNotice={() => setNotice("")}
             onBook={(gymClass) => void toggleBooking(gymClass)}
+            onViewDetails={(gymClass) => void openClassDetails(gymClass)}
             onEdit={editClass}
             onDelete={(classId) => void removeClass(classId)}
           />
@@ -904,6 +1053,9 @@ function App() {
         {page === "payments" && user && (
           <MemberPaymentsPage
             payments={payments}
+            history={paymentHistory}
+            historyLoading={paymentHistoryLoading}
+            historyError={paymentHistoryError}
             token={token}
             language={language}
             t={t}
@@ -917,14 +1069,23 @@ function App() {
           />
         )}
 
+        {page === "support" && user && token && (
+          <FeedbackPage token={token} language={language} t={t} />
+        )}
+
         {page === "profile" && user && (
           <section className="profile-page" aria-labelledby="profile-title">
             <div className="profile-page-heading">
-              <div className="section-kicker"><span>03</span> / {t.myProfile}</div>
-              <h1 id="profile-title">{t.myProfile}<span className="heading-period">.</span></h1>
+              <div className="section-kicker"><span>03</span> / {t.myAccount}</div>
+              <h1 id="profile-title">{t.myAccount}<span className="heading-period">.</span></h1>
               <p>{t.profileIntro}</p>
             </div>
             <div className="profile-page-card">
+              <div className="profile-account-actions">
+                <button className="outline-button profile-signout" type="button" onClick={() => void signOut()} disabled={busy}>
+                  {t.logout}<span aria-hidden="true">↗</span>
+                </button>
+              </div>
               <div className="profile-identity">
                 <div className="profile-avatar profile-avatar-large">{user.name.slice(0, 1).toUpperCase()}</div>
                 <div className="profile-name-block">
@@ -953,7 +1114,7 @@ function App() {
                       id="profile-email"
                       type="email"
                       autoComplete="email"
-                      maxLength={254}
+                      maxLength={150}
                       required
                       value={profileDraft.email}
                       onChange={(event) => setProfileDraft((current) => ({ ...current, email: event.target.value }))}
@@ -978,25 +1139,56 @@ function App() {
                   <dl className="profile-details">
                     <div>
                       <dt>{t.email}</dt>
-                      <dd>{user.email}</dd>
+                      <dd>{user.email || t.notAvailable}</dd>
                     </div>
+                    {user.username && <div><dt>{t.username}</dt><dd>{user.username}</dd></div>}
                     <div>
                       <dt>{t.accountRole}</dt>
                       <dd>{roleLabel(user.role, t)}</dd>
                     </div>
                   </dl>
-                  <button className="outline-button profile-edit-button" type="button" onClick={beginProfileEdit}>
-                    {t.editProfile}<span aria-hidden="true">↗</span>
-                  </button>
+                  {user.username && user.role !== "member" ? (
+                    <p className="profile-edit-unavailable" role="note">{t.profileEditUnavailable}</p>
+                  ) : (
+                    <button className="outline-button profile-edit-button" type="button" onClick={beginProfileEdit}>
+                      {t.editProfile}<span aria-hidden="true">↗</span>
+                    </button>
+                  )}
                 </>
               )}
               {profileError && <div className="message message-error profile-message" role="alert" aria-atomic="true"><span aria-hidden="true">!</span>{profileError}<button type="button" onClick={() => setProfileError("")} aria-label={t.dismissMessage}>×</button></div>}
               {profileNotice && <div className="message message-success profile-message" role="status" aria-live="polite" aria-atomic="true"><span aria-hidden="true">✓</span>{profileNotice}<button type="button" onClick={() => setProfileNotice("")} aria-label={t.dismissMessage}>×</button></div>}
             </div>
+            <div className="profile-page-card account-security-card">
+              <h2>{t.securityTitle}</h2>
+              <p>{t.securityIntro}</p>
+              {securityError && <div className="message message-error" role="alert" aria-live="assertive">{securityError}</div>}
+              {securityNotice && <div className="message message-success" role="status" aria-live="polite">{securityNotice}</div>}
+              <form className="profile-edit-form" onSubmit={(event) => void submitPasswordChange(event)}>
+                <label>{t.currentPassword}
+                  <input type="password" autoComplete="current-password" required maxLength={128} value={passwordDraft.current} onChange={(event) => setPasswordDraft((current) => ({ ...current, current: event.target.value }))} disabled={securityBusy} />
+                </label>
+                <label>{t.newPassword}
+                  <input type="password" autoComplete="new-password" required minLength={10} maxLength={128} value={passwordDraft.next} onChange={(event) => setPasswordDraft((current) => ({ ...current, next: event.target.value }))} disabled={securityBusy} />
+                </label>
+                <label>{t.confirmNewPassword}
+                  <input type="password" autoComplete="new-password" required minLength={10} maxLength={128} value={passwordDraft.confirm} onChange={(event) => setPasswordDraft((current) => ({ ...current, confirm: event.target.value }))} disabled={securityBusy} />
+                </label>
+                <button className="submit-button" type="submit" disabled={securityBusy}>{securityBusy ? t.saving : t.changePassword}<span aria-hidden="true">↗</span></button>
+              </form>
+              <form className="deactivate-account-form" onSubmit={(event) => void submitAccountDeactivation(event)}>
+                <strong>{t.deactivateAccount}</strong>
+                <p>{t.deactivateWarning}</p>
+                <label>{t.currentPassword}
+                  <input type="password" autoComplete="current-password" required maxLength={128} value={deactivationPassword} onChange={(event) => setDeactivationPassword(event.target.value)} disabled={securityBusy} />
+                </label>
+                <button className="outline-button danger-outline-button" type="submit" disabled={securityBusy}>{t.deactivateAccount}</button>
+              </form>
+            </div>
           </section>
         )}
 
-        {(page === "bookings" || page === "profile" || page === "trainers" || page === "manageClasses" || page === "users" || page === "adminBookings" || page === "payments" || page === "adminPayments") && !user && loading && (
+        {(page === "bookings" || page === "profile" || page === "trainers" || page === "manageClasses" || page === "users" || page === "adminBookings" || page === "payments" || page === "adminPayments" || page === "support") && !user && loading && (
           <div className="protected-page-loading" role="status" aria-live="polite">{t.loading}</div>
         )}
 
@@ -1031,7 +1223,9 @@ function App() {
                 </div>
                 <div className="editor-grid">
                   <label>{t.fullName}<input required minLength={2} maxLength={100} autoComplete="name" value={trainerDraft.full_name} onChange={(event) => setTrainerDraft((current) => ({ ...current, full_name: event.target.value }))} disabled={trainerBusy} /></label>
-                  <label>{t.specialization}<input required minLength={2} maxLength={50} value={trainerDraft.specialization} onChange={(event) => setTrainerDraft((current) => ({ ...current, specialization: event.target.value }))} disabled={trainerBusy} /></label>
+                  <label>{t.trainerEmail}<input required type="email" maxLength={100} autoComplete="email" value={trainerDraft.email} onChange={(event) => setTrainerDraft((current) => ({ ...current, email: event.target.value }))} disabled={trainerBusy} /></label>
+                  <label>{t.specialization}<input required minLength={2} maxLength={100} value={trainerDraft.specialization} onChange={(event) => setTrainerDraft((current) => ({ ...current, specialization: event.target.value }))} disabled={trainerBusy} /></label>
+                  <label>{t.trainerPhone}<input type="tel" maxLength={20} autoComplete="tel" value={trainerDraft.phone} onChange={(event) => setTrainerDraft((current) => ({ ...current, phone: event.target.value }))} disabled={trainerBusy} /></label>
                   <label>{t.experienceYears}<input required type="number" min={0} max={50} step={1} value={trainerDraft.experience} onChange={(event) => setTrainerDraft((current) => ({ ...current, experience: Number(event.target.value) }))} disabled={trainerBusy} /></label>
                   <label className="span-two">{t.trainerDescription}<textarea rows={3} value={trainerDraft.description} onChange={(event) => setTrainerDraft((current) => ({ ...current, description: event.target.value }))} disabled={trainerBusy} /></label>
                 </div>
@@ -1090,7 +1284,7 @@ function App() {
                   <button type="button" className="close-button" aria-label={t.close} onClick={() => { setShowClassForm(false); setEditingClassId(null); }}>×</button>
                 </div>
                 <div className="editor-grid">
-                  <label>{t.className}<input required minLength={2} maxLength={120} value={classDraft.title} onChange={(event) => updateClassDraft("title", event.target.value)} /></label>
+                  <label>{t.className}<input required minLength={2} maxLength={100} value={classDraft.title} onChange={(event) => updateClassDraft("title", event.target.value)} /></label>
                   <label>{t.trainer}
                     <select
                       required
@@ -1113,7 +1307,8 @@ function App() {
                   <label>{t.startTime}<input required type="datetime-local" value={classDraft.starts_at} onChange={(event) => updateClassDraft("starts_at", event.target.value)} /></label>
                   <label>{t.room}<input maxLength={120} value={classDraft.location} onChange={(event) => updateClassDraft("location", event.target.value)} /></label>
                   <label>{t.duration}<input required type="number" min={15} max={300} value={classDraft.duration_minutes} onChange={(event) => updateClassDraft("duration_minutes", event.target.value)} /></label>
-                  <label>{t.capacity}<input required type="number" min={1} max={1000} value={classDraft.capacity} onChange={(event) => updateClassDraft("capacity", event.target.value)} /></label>
+                  <label>{t.capacity}<input required type="number" min={1} max={30} value={classDraft.capacity} onChange={(event) => updateClassDraft("capacity", event.target.value)} /></label>
+                  <label>{t.price}<input required type="number" min={0} step="0.01" value={classDraft.price} onChange={(event) => updateClassDraft("price", event.target.value)} /></label>
                 </div>
                 <div className="editor-actions">
                   <button className="submit-button compact" type="submit" disabled={busy}>{editingClassId ? t.saveClass : t.addClass}<span>↗</span></button>
@@ -1131,6 +1326,9 @@ function App() {
             trainersLoading={trainersLoading}
             dateFilter={classDateFilter}
             trainerFilter={classTrainerFilter}
+            classTypes={classTypes}
+            typeFilter={classTypeFilter}
+            sortOrder={classSortOrder}
             loading={loading}
             busy={busy}
             loggedIn={Boolean(user)}
@@ -1142,14 +1340,19 @@ function App() {
             onSearchChange={setSearch}
             onDateFilterChange={setClassDateFilter}
             onTrainerFilterChange={setClassTrainerFilter}
+            onTypeFilterChange={setClassTypeFilter}
+            onSortChange={setClassSortOrder}
             onClearFilters={() => {
               setSearch("");
               setClassDateFilter("");
               setClassTrainerFilter("");
+              setClassTypeFilter("");
+              setClassSortOrder("asc");
             }}
             onClearError={() => setError("")}
             onClearNotice={() => setNotice("")}
             onBook={(gymClass) => void toggleBooking(gymClass)}
+            onViewDetails={(gymClass) => void openClassDetails(gymClass)}
             onEdit={editClass}
             onDelete={(classId) => void removeClass(classId)}
           />
@@ -1173,7 +1376,7 @@ function App() {
               <div className="person-form-title"><span className="small-plus">+</span><strong>{t.addPerson}</strong></div>
               <div className="person-create-grid">
                 <label>{t.fullName}<input required minLength={2} maxLength={100} value={personDraft.name} onChange={(event) => setPersonDraft({ ...personDraft, name: event.target.value })} /></label>
-                <label>{t.email}<input required type="email" maxLength={254} value={personDraft.email} onChange={(event) => setPersonDraft({ ...personDraft, email: event.target.value })} /></label>
+                <label>{t.email}<input required type="email" maxLength={150} value={personDraft.email} onChange={(event) => setPersonDraft({ ...personDraft, email: event.target.value })} /></label>
                 <label>{t.tempPassword}<input required type="password" minLength={10} maxLength={128} value={personDraft.password} onChange={(event) => setPersonDraft({ ...personDraft, password: event.target.value })} /></label>
                 <label>{t.roleAdmin}
                   <select value={personDraft.role} onChange={(event) => setPersonDraft({ ...personDraft, role: event.target.value as Role })}>
@@ -1191,7 +1394,7 @@ function App() {
                 {users.map((person) => (
                   <div className="person-row" key={person.id}>
                     <div className="person-initial">{person.name.slice(0, 1).toUpperCase()}</div>
-                    <div className="person-main"><strong>{person.name}</strong><span>{person.email}</span></div>
+                    <div className="person-main"><strong>{person.name}</strong><span>{person.email || person.username || t.notAvailable}</span></div>
                     <select aria-label={t.members + ": " + person.name} value={person.role} onChange={(event) => void changeRole(person, event.target.value as Role)}>
                       <option value="member">{t.roleMember}</option>
                       <option value="staff">{t.roleStaff}</option>
@@ -1204,6 +1407,22 @@ function App() {
             )}
           </section>
         )}
+        {selectedClass && <ClassDetailsModal
+          gymClass={selectedClass}
+          language={language}
+          t={t}
+          user={user}
+          booked={bookedClassIds.has(selectedClass.id)}
+          busy={busy}
+          loading={classDetailsLoading}
+          error={classDetailsError}
+          onClose={() => setSelectedClass(null)}
+          onBook={(gymClass) => {
+            void toggleBooking(gymClass).then((success) => {
+              if (success) setSelectedClass(null);
+            });
+          }}
+        />}
     </AppLayout>
   );
 }
@@ -1217,6 +1436,11 @@ const apiErrorTranslations: Record<string, TranslationKey> = {
   "Sign in to continue.": "errorSignInToContinue",
   "Your session has expired. Please sign in again.": "errorSessionExpired",
   "Please sign in again.": "errorSignInAgain",
+  "Your session has ended. Please sign in again.": "errorSessionExpired",
+  "This account is deactivated.": "accountDeactivated",
+  "Current password is incorrect.": "incorrectCurrentPassword",
+  "Choose a password different from the current one.": "passwordSame",
+  "This feature is unavailable until its approved additive database migration is applied.": "featureMigrationRequired",
   "Your account does not have permission for this action.": "errorNoPermission",
   "This trainer is assigned to one or more classes. Reassign them before deleting.": "errorTrainerAssigned",
   "A trainer with this name already exists.": "errorTrainerDuplicate",
@@ -1227,6 +1451,17 @@ const apiErrorTranslations: Record<string, TranslationKey> = {
   "This class is full.": "errorClassFull",
   "There is no active booking to cancel.": "errorNoActiveBooking",
   "Class fields cannot be empty.": "errorClassFieldsEmpty",
+  "The current PostgreSQL classes table has no description or location columns. Those fields must remain empty until an approved additive metadata migration is applied.": "errorClassMetadataUnsupported",
+  "The PostgreSQL trainers table has no description column.": "errorTrainerDescriptionUnsupported",
+  "This class has booking history and cannot be deleted.": "errorHistoryDelete",
+  "This account has booking or payment history and cannot be deleted.": "errorHistoryDelete",
+  "This account has notification history and cannot be deleted.": "errorHistoryDelete",
+  "This account has feedback history and cannot be deleted.": "errorHistoryDelete",
+  "A member profile is required before this account can become a member.": "errorProfileMemberOnly",
+  "This action is available to member accounts with a member profile.": "errorProfileMemberOnly",
+  "Trainer could not be saved; check existing constraints and required contact fields.": "errorDatabaseConstraint",
+  "Trainer update conflicts with a database constraint.": "errorDatabaseConstraint",
+  "Account could not be saved; check existing constraints.": "errorDatabaseConstraint",
   "Capacity cannot be lower than existing bookings.": "errorCapacityTooLow",
   "Cancel active bookings before deleting this class.": "errorCancelBookingsFirst",
   "This account could not be found.": "errorAccountNotFound",
@@ -1238,6 +1473,7 @@ const apiErrorTranslations: Record<string, TranslationKey> = {
   "Enter at least 2 characters.": "validationText",
   "Include a timezone in the class start time.": "validationTimezone",
   "Field required": "validationFieldRequired",
+  "This field cannot be empty.": "validationFieldRequired",
 };
 
 function errorMessage(reason: unknown, language: Language = "en"): string {

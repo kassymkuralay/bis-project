@@ -2,9 +2,12 @@ import type {
   AuthResult,
   Booking,
   ClassDraft,
+  FeedbackDraft,
+  FeedbackResult,
   GymClass,
   MyBookingPayment,
   PaymentMethod,
+  PaymentHistoryItem,
   PaymentRecord,
   Role,
   Trainer,
@@ -58,9 +61,17 @@ export const api = {
   me: (token: string) => request<User>("/api/auth/me", token),
   updateProfile: (token: string, values: { name: string; email: string }) =>
     request<User>("/api/auth/me", token, json("PATCH", values)),
+  changePassword: (token: string, current_password: string, new_password: string) =>
+    request<void>("/api/auth/change-password", token, json("POST", { current_password, new_password })),
+  deactivateAccount: (token: string, current_password: string) =>
+    request<void>("/api/auth/deactivate", token, json("POST", { current_password })),
+  submitFeedback: (token: string, draft: FeedbackDraft) =>
+    request<FeedbackResult>("/api/feedback", token, json("POST", draft)),
+  myFeedback: (token: string) => request<FeedbackResult[]>("/api/feedback/me", token),
   logout: (token: string) => request<void>("/api/auth/logout", token, json("POST")),
   classes: (search = "") =>
     request<GymClass[]>("/api/classes?search=" + encodeURIComponent(search)),
+  classDetails: (classId: number) => request<GymClass>("/api/classes/" + classId),
   trainers: () => request<Trainer[]>("/api/trainers"),
   createTrainer: (token: string, draft: TrainerDraft) =>
     request<Trainer>("/api/trainers", token, json("POST", draft)),
@@ -96,6 +107,8 @@ export const api = {
   // ---- Payment (Week 11, Gulnaz) ----
   myPayments: (token: string) =>
     request<MyBookingPayment[]>("/api/me/payments", token),
+  paymentHistory: (token: string) =>
+    request<PaymentHistoryItem[]>("/api/me/payment-history", token),
   pay: (token: string, bookingId: number, method: PaymentMethod) =>
     request<PaymentRecord>(
       "/api/payments",

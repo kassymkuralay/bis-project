@@ -9,7 +9,7 @@ import "./notifications.css";
 const API_ROOT = import.meta.env.VITE_API_URL ?? "http://localhost:8000";
 const REFRESH_EVERY_MS = 20_000;
 
-type NotificationKind = "booking_confirmed" | "booking_cancelled" | "payment_confirmed" | "class_changed";
+type NotificationKind = "booking_confirmed" | "booking_cancelled" | "payment_confirmed" | "class_changed" | "other";
 
 interface AppNotification {
   id: number;
@@ -18,7 +18,9 @@ interface AppNotification {
   class_starts_at: string | null;
   amount: string | number | null;
   is_read: boolean;
-  created_at: string;
+  created_at: string | null;
+  title?: string;
+  message?: string;
 }
 
 const labels = {
@@ -29,6 +31,7 @@ const labels = {
     loadError: "Could not load notifications.", newLabel: "New",
     booking_confirmed: "Booking confirmed", booking_cancelled: "Booking cancelled",
     payment_confirmed: "Payment received", class_changed: "Schedule changed",
+    other: "Notification",
     startsAt: "Starts", toastView: "View", toastClose: "Close", toastFallback: "You have new notifications", amount: "Amount",
   },
   ru: {
@@ -38,6 +41,7 @@ const labels = {
     loadError: "Не удалось загрузить уведомления.", newLabel: "Новое",
     booking_confirmed: "Бронирование подтверждено", booking_cancelled: "Бронирование отменено",
     payment_confirmed: "Оплата получена", class_changed: "Расписание изменено",
+    other: "Уведомление",
     startsAt: "Начало", toastView: "Открыть", toastClose: "Закрыть", toastFallback: "У вас новые уведомления", amount: "Сумма",
   },
   kk: {
@@ -47,6 +51,7 @@ const labels = {
     loadError: "Хабарламаларды жүктеу мүмкін болмады.", newLabel: "Жаңа",
     booking_confirmed: "Брондау расталды", booking_cancelled: "Брондаудан бас тартылды",
     payment_confirmed: "Төлем қабылданды", class_changed: "Сабақ кестесі өзгерді",
+    other: "Хабарлама",
     startsAt: "Басталуы", toastView: "Ашу", toastClose: "Жабу", toastFallback: "Сізде жаңа хабарламалар бар", amount: "Сомасы",
   },
 } satisfies Record<Language, Record<string, string>>;
@@ -105,6 +110,7 @@ function KindIcon({ kind }: { kind: NotificationKind }) {
     booking_cancelled: <path d="M7 7l10 10M17 7 7 17" />,
     payment_confirmed: <><rect x="3" y="6" width="18" height="13" rx="2" /><path d="M3 10.5h18M7 15h4" /></>,
     class_changed: <><circle cx="12" cy="12" r="8.5" /><path d="M12 7.5V12l3 2" /></>,
+    other: <><circle cx="12" cy="12" r="8.5" /><path d="M12 11v5M12 8h.01" /></>,
   };
   return <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round">{paths[kind]}</svg>;
 }
@@ -189,17 +195,19 @@ export default function NotificationsPanel(props: { token: string; language: Lan
               <span className="notification-icon"><KindIcon kind={item.kind} /></span>
               <div className="notification-main">
                 <div className="notification-title-row">
-                  <strong>{t[item.kind]}</strong>
+                  <strong>{item.kind === "other" ? item.title || t.other : t[item.kind]}</strong>
                   {!item.is_read && <span className="notification-new">{t.newLabel}</span>}
                 </div>
-                <span className="notification-class">{item.class_title}</span>
+                {(item.class_title || item.message) && (
+                  <span className="notification-class">{item.class_title || item.message}</span>
+                )}
                 <div className="notification-meta">
                   {item.class_starts_at && <span>{t.startsAt}: {formatDate(item.class_starts_at, props.language)}</span>}
                   {item.amount !== null && <span>{t.amount}: {Number(item.amount).toLocaleString("ru-RU")} ₸</span>}
                 </div>
               </div>
               <div className="notification-side">
-                <time dateTime={item.created_at}>{formatDate(item.created_at, props.language)}</time>
+                {item.created_at && <time dateTime={item.created_at}>{formatDate(item.created_at, props.language)}</time>}
                 {!item.is_read && (
                   <button type="button" className="text-button notification-read" onClick={() => void markOne(item.id)}>{t.markOne}</button>
                 )}
@@ -293,8 +301,8 @@ export function NotificationToast(props: {
     <div className={`notification-toast kind-${toast.kind}`} role="status" aria-live="polite">
       <span className="notification-icon"><KindIcon kind={toast.kind} /></span>
       <button type="button" className="notification-toast-body" onClick={() => { setToast(null); props.onOpen(); }}>
-        <strong>{t[toast.kind]}{extra > 0 && <span className="notification-toast-more">+{extra}</span>}</strong>
-        <span>{toast.class_title || t.toastFallback}</span>
+        <strong>{toast.kind === "other" ? toast.title || t.other : t[toast.kind]}{extra > 0 && <span className="notification-toast-more">+{extra}</span>}</strong>
+        <span>{toast.class_title || toast.message || t.toastFallback}</span>
         <small>{t.toastView} →</small>
       </button>
       <button type="button" className="notification-toast-close" aria-label={t.toastClose} onClick={() => setToast(null)}>×</button>
