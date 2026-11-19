@@ -12,6 +12,9 @@ interface ClassesPageProps {
   trainersLoading: boolean;
   dateFilter: string;
   trainerFilter: string;
+  classTypes: string[];
+  typeFilter: string;
+  sortOrder: "asc" | "desc";
   loading: boolean;
   busy: boolean;
   loggedIn: boolean;
@@ -23,10 +26,13 @@ interface ClassesPageProps {
   onSearchChange: (value: string) => void;
   onDateFilterChange: (value: string) => void;
   onTrainerFilterChange: (value: string) => void;
+  onTypeFilterChange: (value: string) => void;
+  onSortChange: (value: "asc" | "desc") => void;
   onClearFilters: () => void;
   onClearError: () => void;
   onClearNotice: () => void;
   onBook: (gymClass: GymClass) => void;
+  onViewDetails: (gymClass: GymClass) => void;
   onEdit: (gymClass: GymClass) => void;
   onDelete: (classId: number) => void;
 }
@@ -38,7 +44,7 @@ function dateLocale(language: Language): string {
 export default function ClassesPage(props: ClassesPageProps) {
   const { t } = props;
   const managementMode = props.managementMode ?? false;
-  const hasActiveFilters = Boolean(props.search.trim() || props.dateFilter || props.trainerFilter);
+  const hasActiveFilters = Boolean(props.search.trim() || props.dateFilter || props.trainerFilter || props.typeFilter || props.sortOrder !== "asc");
   return (
     <section className="classes-page" id="schedule" aria-labelledby="classes-title">
       <div className="page-section-heading">
@@ -78,6 +84,20 @@ export default function ClassesPage(props: ClassesPageProps) {
             value={props.dateFilter}
             onChange={(event) => props.onDateFilterChange(event.target.value)}
           />
+        </label>
+        {props.classTypes.length > 0 && <label className="class-filter-control">
+          <span>{t.classType}</span>
+          <select value={props.typeFilter} onChange={(event) => props.onTypeFilterChange(event.target.value)}>
+            <option value="">{t.allClassTypes}</option>
+            {props.classTypes.map((classType) => <option key={classType} value={classType}>{classType}</option>)}
+          </select>
+        </label>}
+        <label className="class-filter-control">
+          <span>{t.sortByTime}</span>
+          <select value={props.sortOrder} onChange={(event) => props.onSortChange(event.target.value as "asc" | "desc")}>
+            <option value="asc">{t.sortAscending}</option>
+            <option value="desc">{t.sortDescending}</option>
+          </select>
         </label>
         <label className="class-filter-control">
           <span>{t.filterByTrainer}</span>
@@ -138,6 +158,7 @@ export default function ClassesPage(props: ClassesPageProps) {
               busy={props.busy}
               index={index}
               onBook={() => props.onBook(gymClass)}
+              onDetails={() => props.onViewDetails(gymClass)}
               onEdit={() => props.onEdit(gymClass)}
               onDelete={() => props.onDelete(gymClass.id)}
             />
@@ -160,6 +181,7 @@ function ClassCard(props: {
   busy: boolean;
   index: number;
   onBook: () => void;
+  onDetails: () => void;
   onEdit: () => void;
   onDelete: () => void;
 }) {
@@ -175,7 +197,22 @@ function ClassCard(props: {
   const statusClass = props.booked ? "is-booked" : full ? "is-full" : "is-available";
 
   return (
-    <article className="class-card">
+    <article
+      className="class-card class-card-clickable"
+      role="group"
+      tabIndex={0}
+      aria-label={`${gymClass.title}. ${t.viewDetails}`}
+      onClick={(event) => {
+        if ((event.target as HTMLElement).closest("button, a, input, select, textarea")) return;
+        props.onDetails();
+      }}
+      onKeyDown={(event) => {
+        if ((event.key === "Enter" || event.key === " ") && event.target === event.currentTarget) {
+          event.preventDefault();
+          props.onDetails();
+        }
+      }}
+    >
       <div className="class-date" aria-label={`${dateLabel}, ${time}`}><span>{month}</span><strong>{day}</strong><small><time dateTime={gymClass.starts_at}>{time}</time></small></div>
       <div className="class-info">
         <div className="class-index">{t.classIndex} / {String(props.index + 1).padStart(2, "0")}</div>
@@ -183,10 +220,11 @@ function ClassCard(props: {
           <h3>{gymClass.title}</h3>
           <span className={`class-status ${statusClass}`}>{statusLabel}</span>
         </div>
-        <p>{gymClass.description || t.defaultClassDescription}</p>
+        {gymClass.class_type && <span className="class-type-tag">{gymClass.class_type}</span>}
+        {gymClass.description?.trim() && <p>{gymClass.description}</p>}
         <div className="class-meta">
-          <span className="class-trainer-meta"><span className="trainer-avatar">{gymClass.trainer.slice(0, 1).toUpperCase()}</span><span><small>{t.trainer}</small>{gymClass.trainer}</span></span><i />
-          <span className="class-meta-item"><small>{t.location}</small>{gymClass.location || t.location}</span><i />
+          <span className="class-trainer-meta"><span className="trainer-avatar">{gymClass.trainer.slice(0, 1).toUpperCase()}</span><span><small>{t.trainer}</small>{gymClass.trainer || t.notAvailable}</span></span><i />
+          {gymClass.location?.trim() && <><span className="class-meta-item"><small>{t.location}</small>{gymClass.location}</span><i /></>}
           <span className="class-meta-item"><small>{t.duration}</small>{gymClass.duration_minutes} {t.minutes}</span>
         </div>
         <div className={`availability ${full ? "unavailable" : ""}`}>
@@ -194,6 +232,7 @@ function ClassCard(props: {
         </div>
       </div>
       <div className="class-action">
+        <button className="class-details-button" type="button" onClick={props.onDetails}>{t.viewDetails}<span aria-hidden="true">↗</span></button>
         {!props.managementMode && (
           <button
             className={`book-button ${props.booked ? "is-booked" : ""}`}

@@ -2,7 +2,7 @@ from contextlib import asynccontextmanager
 from datetime import datetime, timezone
 from typing import Annotated
 
-from fastapi import Depends, FastAPI, HTTPException, Query, status
+from fastapi import APIRouter, Depends, FastAPI, HTTPException, Query, status
 from fastapi.middleware.cors import CORSMiddleware
 from sqlalchemy import case, delete, or_, select, update
 from sqlalchemy.exc import IntegrityError
@@ -37,9 +37,10 @@ from app.security import create_access_token, hash_password, verify_password
 
 @asynccontextmanager
 async def lifespan(_app: FastAPI):
-    # Creates this app's own local tables. PostgreSQL is used only if the
-    # owner later provides a DATABASE_URL for a database they selected.
-    Base.metadata.create_all(bind=engine)
+    # Preserve the local SQLite development workflow by creating only missing
+    # tables. PostgreSQL never runs create_all; use reviewed migrations there.
+    if engine.dialect.name == "sqlite":
+        Base.metadata.create_all(bind=engine)
     yield
 
 
@@ -56,9 +57,7 @@ app.add_middleware(
     allow_methods=["GET", "POST", "PATCH", "DELETE"],
     allow_headers=["Authorization", "Content-Type"],
 )
-app.include_router(admin_overview_router)
-app.include_router(payments_router)
-app.include_router(notifications_router)
+legacy_router = APIRouter()
 
 
 def issue_token(user: User) -> TokenOut:
@@ -71,7 +70,7 @@ def health_check() -> dict[str, str]:
     return {"status": "ok"}
 
 
-@app.post("/api/auth/register", response_model=TokenOut, status_code=201)
+@legacy_router.post("/api/auth/register", response_model=TokenOut, status_code=201)
 def register(payload: UserCreate, db: DbSession) -> TokenOut:
     if db.scalar(select(User).where(User.email == payload.email)):
         raise HTTPException(status_code=409, detail="An account with this email already exists.")
@@ -91,7 +90,7 @@ def register(payload: UserCreate, db: DbSession) -> TokenOut:
     return issue_token(user)
 
 
-@app.post("/api/auth/login", response_model=TokenOut)
+@legacy_router.post("/api/auth/login", response_model=TokenOut)
 def login(payload: LoginInput, db: DbSession) -> TokenOut:
     user = db.scalar(select(User).where(User.email == payload.email))
     if user is None or not verify_password(payload.password, user.password_hash):
@@ -99,12 +98,12 @@ def login(payload: LoginInput, db: DbSession) -> TokenOut:
     return issue_token(user)
 
 
-@app.get("/api/auth/me", response_model=UserOut)
+@legacy_router.get("/api/auth/me", response_model=UserOut)
 def get_me(user: CurrentUser) -> User:
     return user
 
 
-@app.patch("/api/auth/me", response_model=UserOut)
+@legacy_router.patch("/api/auth/me", response_model=UserOut)
 def update_my_profile(payload: ProfileUpdate, db: DbSession, user: CurrentUser) -> User:
     duplicate = db.scalar(
         select(User.id).where(User.email == payload.email, User.id != user.id)
@@ -125,7 +124,7 @@ def update_my_profile(payload: ProfileUpdate, db: DbSession, user: CurrentUser) 
     return user
 
 
-@app.post("/api/auth/logout", status_code=204)
+@legacy_router.post("/api/auth/logout", status_code=204)
 def logout(payload: Annotated[dict, Depends(read_token)], db: DbSession) -> None:
     token_id = payload.get("jti")
     expires = payload.get("exp")
@@ -140,7 +139,7 @@ def logout(payload: Annotated[dict, Depends(read_token)], db: DbSession) -> None
     return None
 
 
-@app.get("/api/classes", response_model=list[GymClassOut])
+@legacy_router.get("/api/classes", response_model=list[GymClassOut])
 def list_classes(
     db: DbSession,
     search: str = Query(default="", max_length=100),
@@ -157,7 +156,7 @@ def list_classes(
     return list(db.scalars(statement.order_by(GymClass.starts_at, GymClass.id)).all())
 
 
-@app.get("/api/search")
+@legacy_router.get("/api/search")
 def search_all(
     db: DbSession,
     user: CurrentUser,
@@ -186,7 +185,7 @@ def search_all(
     }
 
 
-@app.post("/api/classes/{class_id}/book", response_model=BookingOut, status_code=201)
+@legacy_router.post("/api/classes/{class_id}/book", response_model=BookingOut, status_code=201)
 def book_class(class_id: int, db: DbSession, user: CurrentUser) -> Booking:
     gym_class = db.get(GymClass, class_id)
     if gym_class is None:
@@ -238,7 +237,7 @@ def book_class(class_id: int, db: DbSession, user: CurrentUser) -> Booking:
     )
 
 
-@app.delete("/api/classes/{class_id}/booking", status_code=204)
+@legacy_router.delete("/api/classes/{class_id}/booking", status_code=204)
 def cancel_booking(class_id: int, db: DbSession, user: CurrentUser) -> None:
     booking = db.scalar(
         select(Booking).where(
@@ -273,7 +272,7 @@ def cancel_booking(class_id: int, db: DbSession, user: CurrentUser) -> None:
     return None
 
 
-@app.get("/api/me/bookings", response_model=list[BookingOut])
+@legacy_router.get("/api/me/bookings", response_model=list[BookingOut])
 def my_bookings(db: DbSession, user: CurrentUser) -> list[Booking]:
     statement = (
         select(Booking)
@@ -288,7 +287,7 @@ ClassManagers = Annotated[User, Depends(require_roles("staff", "admin"))]
 Admins = Annotated[User, Depends(require_roles("admin"))]
 
 
-@app.get("/api/trainers", response_model=list[TrainerOut])
+@legacy_router.get("/api/trainers", response_model=list[TrainerOut])
 def list_trainers(
     db: DbSession,
     search: str = Query(default="", max_length=100),
@@ -303,13 +302,13 @@ def list_trainers(
     return list(db.scalars(statement.order_by(Trainer.full_name, Trainer.id)).all())
 
 
-@app.post("/api/trainers", response_model=TrainerOut, status_code=201)
+@legacy_router.post("/api/trainers", response_model=TrainerOut, status_code=201)
 def create_trainer(
     payload: TrainerCreate, db: DbSession, _manager: ClassManagers
 ) -> Trainer:
     if db.scalar(select(Trainer.id).where(Trainer.full_name == payload.full_name)):
         raise HTTPException(status_code=409, detail="A trainer with this name already exists.")
-    trainer = Trainer(**payload.model_dump())
+    trainer = Trainer(**payload.model_dump(exclude={"email", "phone"}))
     db.add(trainer)
     try:
         db.commit()
@@ -322,7 +321,7 @@ def create_trainer(
     return trainer
 
 
-@app.patch("/api/trainers/{trainer_id}", response_model=TrainerOut)
+@legacy_router.patch("/api/trainers/{trainer_id}", response_model=TrainerOut)
 def update_trainer(
     trainer_id: int,
     payload: TrainerUpdate,
@@ -336,6 +335,8 @@ def update_trainer(
     changes = payload.model_dump(exclude_unset=True)
     if not changes:
         raise HTTPException(status_code=422, detail="Provide at least one trainer field to update.")
+    if {"email", "phone"} & changes.keys():
+        raise HTTPException(status_code=422, detail="Trainer contact fields are unavailable in the SQLite schema.")
     if any(changes.get(field) is None for field in ("full_name", "specialization", "experience") if field in changes):
         raise HTTPException(status_code=422, detail="Trainer fields cannot be empty.")
 
@@ -368,7 +369,7 @@ def update_trainer(
     return trainer
 
 
-@app.delete("/api/trainers/{trainer_id}", status_code=204)
+@legacy_router.delete("/api/trainers/{trainer_id}", status_code=204)
 def delete_trainer(
     trainer_id: int, db: DbSession, _manager: ClassManagers
 ) -> None:
@@ -395,7 +396,7 @@ def delete_trainer(
     return None
 
 
-@app.post("/api/classes", response_model=GymClassOut, status_code=201)
+@legacy_router.post("/api/classes", response_model=GymClassOut, status_code=201)
 def create_class(payload: ClassCreate, db: DbSession, _manager: ClassManagers) -> GymClass:
     values = payload.model_dump()
     trainer_id = values.pop("trainer_id")
@@ -417,7 +418,7 @@ def create_class(payload: ClassCreate, db: DbSession, _manager: ClassManagers) -
     return gym_class
 
 
-@app.patch("/api/classes/{class_id}", response_model=GymClassOut)
+@legacy_router.patch("/api/classes/{class_id}", response_model=GymClassOut)
 def update_class(
     class_id: int, payload: ClassUpdate, db: DbSession, _manager: ClassManagers
 ) -> GymClass:
@@ -475,7 +476,7 @@ def update_class(
     return gym_class
 
 
-@app.delete("/api/classes/{class_id}", status_code=204)
+@legacy_router.delete("/api/classes/{class_id}", status_code=204)
 def delete_class(class_id: int, db: DbSession, _manager: ClassManagers) -> None:
     gym_class = db.get(GymClass, class_id)
     if gym_class is None:
@@ -498,7 +499,7 @@ def delete_class(class_id: int, db: DbSession, _manager: ClassManagers) -> None:
     return None
 
 
-@app.get("/api/admin/users", response_model=list[UserOut])
+@legacy_router.get("/api/admin/users", response_model=list[UserOut])
 def list_users(
     db: DbSession,
     _admin: Admins,
@@ -512,7 +513,7 @@ def list_users(
     return list(db.scalars(statement.order_by(User.created_at.desc()).limit(100)).all())
 
 
-@app.post("/api/admin/users", response_model=UserOut, status_code=201)
+@legacy_router.post("/api/admin/users", response_model=UserOut, status_code=201)
 def create_user(payload: AdminUserCreate, db: DbSession, _admin: Admins) -> User:
     if db.scalar(select(User).where(User.email == payload.email)):
         raise HTTPException(status_code=409, detail="An account with this email already exists.")
@@ -532,7 +533,7 @@ def create_user(payload: AdminUserCreate, db: DbSession, _admin: Admins) -> User
     return user
 
 
-@app.patch("/api/admin/users/{user_id}", response_model=UserOut)
+@legacy_router.patch("/api/admin/users/{user_id}", response_model=UserOut)
 def change_user_role(
     user_id: int, payload: UserRoleUpdate, db: DbSession, admin: Admins
 ) -> User:
@@ -547,7 +548,7 @@ def change_user_role(
     return user
 
 
-@app.delete("/api/admin/users/{user_id}", status_code=204)
+@legacy_router.delete("/api/admin/users/{user_id}", response_model=None, status_code=204)
 def delete_user(user_id: int, db: DbSession, admin: Admins) -> None:
     user = db.get(User, user_id)
     if user is None:
@@ -571,3 +572,14 @@ def delete_user(user_id: int, db: DbSession, admin: Admins) -> None:
     db.delete(user)
     db.commit()
     return None
+
+
+if engine.dialect.name == "postgresql":
+    from app.postgres_api import router as postgres_router
+
+    app.include_router(postgres_router)
+else:
+    app.include_router(legacy_router)
+    app.include_router(admin_overview_router)
+    app.include_router(payments_router)
+    app.include_router(notifications_router)

@@ -97,11 +97,13 @@ export default function AdminPayments(props: { token: string; language: Language
                 <tr key={p.id}>
                   <td>{p.id}</td>
                   <td>{p.member_name}<small>{p.member_email}</small></td>
-                  <td>{p.class_title}</td>
+                  <td>{p.class_title ?? "—"}</td>
                   <td>{money(Number(p.amount))}</td>
-                  <td>{p.method}</td>
+                  <td>{p.method ?? "—"}</td>
                   <td><span className={"payment-status status-" + p.status}>{p.status}</span></td>
-                  <td>{new Date(p.paid_at ?? p.created_at).toLocaleString(locale(language))}</td>
+                  <td>{p.paid_at || p.created_at
+                    ? new Date(p.paid_at ?? p.created_at ?? "").toLocaleString(locale(language))
+                    : "—"}</td>
                 </tr>
               ))}
             </tbody>

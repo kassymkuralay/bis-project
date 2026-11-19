@@ -65,12 +65,13 @@ export default function MemberBookingsPage(props: MemberBookingsPageProps) {
   );
 }
 
-function BookingCard(props: {
+export function BookingCard(props: {
   booking: Booking;
   language: Language;
   t: Translations;
   busy: boolean;
-  onCancel: () => void;
+  onCancel?: () => void;
+  kicker?: string;
 }) {
   const { booking, language, t } = props;
   const gymClass = booking.gym_class;
@@ -81,7 +82,7 @@ function BookingCard(props: {
     <article className="dashboard-booking">
       <div className="dashboard-booking-mark" aria-hidden="true">✳</div>
       <div className="dashboard-booking-main">
-        <div className="dashboard-booking-kicker">{t.upcomingClasses}</div>
+        <div className="dashboard-booking-kicker">{props.kicker ?? t.upcomingClasses}</div>
         <h4>{gymClass.title}</h4>
         <div className="dashboard-booking-facts">
           <span><strong>{t.trainer}:</strong> {gymClass.trainer}</span>
@@ -91,7 +92,7 @@ function BookingCard(props: {
       </div>
       <div className="dashboard-booking-actions">
         <span className="dashboard-booking-status"><span aria-hidden="true" />{booking.status === "booked" ? t.statusBooked : booking.status === "cancelled" ? t.statusCancelled : t.statusUnknown}</span>
-        <button className="book-button is-booked dashboard-cancel-button" type="button" onClick={props.onCancel} disabled={props.busy} aria-label={t.cancel + ": " + gymClass.title}>{t.cancel}<span aria-hidden="true">×</span></button>
+        {props.onCancel && <button className="book-button is-booked dashboard-cancel-button" type="button" onClick={props.onCancel} disabled={props.busy} aria-label={t.cancel + ": " + gymClass.title}>{t.cancel}<span aria-hidden="true">×</span></button>}
       </div>
     </article>
   );

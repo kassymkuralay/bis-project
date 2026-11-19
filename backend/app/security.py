@@ -22,12 +22,22 @@ def verify_password(password: str, saved_hash: str) -> bool:
         return False
 
 
-def create_access_token(user_id: int) -> tuple[str, str, datetime]:
+def create_access_token(
+    user_id: int, extra_claims: dict[str, object] | None = None
+) -> tuple[str, str, datetime]:
     now = datetime.now(timezone.utc)
     expires_at = now + timedelta(minutes=ACCESS_TOKEN_MINUTES)
     token_id = str(uuid4())
+    claims: dict[str, object] = {
+        "sub": str(user_id),
+        "jti": token_id,
+        "iat": now,
+        "exp": expires_at,
+    }
+    if extra_claims:
+        claims.update(extra_claims)
     token = jwt.encode(
-        {"sub": str(user_id), "jti": token_id, "iat": now, "exp": expires_at},
+        claims,
         SECRET_KEY,
         algorithm=JWT_ALGORITHM,
     )

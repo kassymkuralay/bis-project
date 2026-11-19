@@ -7,7 +7,8 @@ export interface User {
   name: string;
   email: string;
   role: Role;
-  created_at: string;
+  created_at: string | null;
+  username?: string | null;
 }
 
 export interface GymClass {
@@ -16,12 +17,15 @@ export interface GymClass {
   description: string;
   trainer: string;
   trainer_id?: number | null;
+  class_type?: string | null;
   starts_at: string;
+  ends_at?: string | null;
   duration_minutes: number;
   capacity: number;
   booked_count: number;
   remaining_capacity: number;
   location: string;
+  price?: string | number;
 }
 
 export interface Trainer {
@@ -30,6 +34,9 @@ export interface Trainer {
   specialization: string;
   experience: number;
   description: string | null;
+  email?: string | null;
+  phone?: string | null;
+  created_at?: string | null;
 }
 
 export interface TrainerDraft {
@@ -37,12 +44,14 @@ export interface TrainerDraft {
   specialization: string;
   experience: number;
   description: string;
+  email: string;
+  phone: string;
 }
 
 export interface Booking {
   id: number;
   status: string;
-  created_at: string;
+  created_at: string | null;
   gym_class: GymClass;
 }
 
@@ -64,16 +73,41 @@ export interface MyBookingPayment {
 /** POST /api/payments and GET /api/admin/payments */
 export interface PaymentRecord {
   id: number;
-  booking_id: number;
+  booking_id: number | null;
   member_name: string;
   member_email: string;
-  class_title: string;
+  class_title: string | null;
   amount: string;
   currency: string;
-  method: PaymentMethod;
+  method: PaymentMethod | null;
   status: PaymentStatus;
-  created_at: string;
+  created_at: string | null;
   paid_at: string | null;
+}
+
+export interface PaymentHistoryItem {
+  id: number;
+  booking_id: number | null;
+  class_title: string | null;
+  payment_date: string | null;
+  amount: string;
+  currency: string;
+  method: PaymentMethod | string | null;
+  status: string;
+}
+
+export type FeedbackCategory = "class" | "payment" | "account" | "technical" | "other";
+
+export interface FeedbackDraft {
+  category: FeedbackCategory;
+  subject: string;
+  message: string;
+}
+
+export interface FeedbackResult extends FeedbackDraft {
+  id: number;
+  status: string;
+  created_at: string;
 }
 
 export interface AuthResult {
@@ -91,4 +125,5 @@ export interface ClassDraft {
   duration_minutes: number;
   capacity: number;
   location: string;
+  price: number;
 }

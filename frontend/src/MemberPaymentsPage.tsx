@@ -1,11 +1,14 @@
 import PaymentBox from "./PaymentBox";
 import type { messages } from "./i18n";
-import type { Language, MyBookingPayment } from "./types";
+import type { Language, MyBookingPayment, PaymentHistoryItem } from "./types";
 
 type Translations = typeof messages.en;
 
 export default function MemberPaymentsPage(props: {
   payments: MyBookingPayment[];
+  history: PaymentHistoryItem[];
+  historyLoading: boolean;
+  historyError: string;
   token: string;
   language: Language;
   t: Translations;
@@ -41,6 +44,43 @@ export default function MemberPaymentsPage(props: {
           ))}
         </div>
       )}
+      <section className="payment-history-section" aria-labelledby="payment-history-title">
+        <div className="payment-history-heading">
+          <h3 id="payment-history-title">{props.t.paymentHistoryTitle}</h3>
+          <p>{props.t.paymentHistoryIntro}</p>
+        </div>
+        {props.historyError && <div className="message message-error" role="alert">{props.historyError}</div>}
+        {props.historyLoading ? (
+          <div className="dashboard-empty" role="status" aria-live="polite">{props.t.loading}</div>
+        ) : props.history.length === 0 ? (
+          <div className="dashboard-empty"><strong>{props.t.paymentHistoryEmpty}</strong></div>
+        ) : (
+          <div className="payment-history-list">
+            {props.history.map((item) => {
+              const method = item.method === "card" ? props.t.paymentCard
+                : item.method === "kaspi" ? props.t.paymentKaspi
+                  : item.method === "cash" ? props.t.paymentCash : props.t.notAvailable;
+              const status = item.status === "paid" ? props.t.statusPaid
+                : item.status === "pending" ? props.t.statusPending
+                  : item.status === "refunded" ? props.t.statusRefunded
+                    : item.status === "failed" ? props.t.statusFailed
+                      : item.status === "free" ? props.t.statusFree
+                        : item.status === "unpaid" ? props.t.statusUnpaid : item.status;
+              return (
+                <article className="payment-history-row" key={item.id}>
+                  <div className="payment-history-class">
+                    <strong>{item.class_title || props.t.notAvailable}</strong>
+                    <span>{item.payment_date ? new Intl.DateTimeFormat(props.language === "en" ? "en-US" : props.language === "ru" ? "ru-RU" : "kk-KZ", { dateStyle: "medium", timeStyle: "short" }).format(new Date(item.payment_date)) : props.t.notAvailable}</span>
+                  </div>
+                  <div><small>{props.t.paymentAmount}</small><strong>{item.amount} {item.currency || props.t.notAvailable}</strong></div>
+                  <div><small>{props.t.paymentMethod}</small><strong>{method}</strong></div>
+                  <div><small>{props.t.paymentStatus}</small><strong className={`payment-history-status status-${item.status}`}>{status}</strong></div>
+                </article>
+              );
+            })}
+          </div>
+        )}
+      </section>
     </section>
   );
 }
