@@ -1,155 +1,101 @@
-// Payment block on one booking in "My Bookings" (Week 11, Gulnaz).
-// Demo payment: no card number is entered, sent or stored.
-import { useState } from "react";
-import { api, ApiError } from "./api";
-import type { Language, MyBookingPayment, PaymentMethod } from "./types";
+import { useEffect, useRef, useState } from "react";
+import { api } from "./api";
+import type { Language, MyBookingPayment, PaymentChoice, SavedPaymentMethod } from "./types";
+import type { messages } from "./i18n";
 import "./payments.css";
+import { isVisaPaymentMethod, savedPaymentMethodLabel } from "./paymentMethodLabels";
+import { paymentErrorMessage } from "./paymentErrors";
 
-const text = {
-  en: {
-    price: "Price",
-    unpaid: "Not paid",
-    paid: "Paid",
-    refunded: "Refunded",
-    failed: "Payment failed",
-    pending: "Pending",
-    free: "Free class",
-    pay: "Pay",
-    paying: "Paying…",
-    method: "Payment method",
-    card: "Card (demo)",
-    kaspi: "Kaspi (demo)",
-    cash: "Cash at the gym",
-    success: "Payment completed for",
-    alreadyPaid: "This booking is already paid.",
-    notActive: "Only an active booking can be paid.",
-    notFound: "This booking could not be found.",
-    generic: "Payment failed. Please try again.",
-    demoNote: "Demo payment — no card details are needed.",
-  },
-  ru: {
-    price: "Цена",
-    unpaid: "Не оплачено",
-    paid: "Оплачено",
-    refunded: "Возвращено",
-    failed: "Ошибка оплаты",
-    pending: "В обработке",
-    free: "Бесплатное занятие",
-    pay: "Оплатить",
-    paying: "Оплата…",
-    method: "Способ оплаты",
-    card: "Карта (демо)",
-    kaspi: "Kaspi (демо)",
-    cash: "Наличными в зале",
-    success: "Оплата прошла для",
-    alreadyPaid: "Это бронирование уже оплачено.",
-    notActive: "Оплатить можно только активное бронирование.",
-    notFound: "Бронирование не найдено.",
-    generic: "Оплата не прошла. Попробуйте ещё раз.",
-    demoNote: "Демо-оплата — данные карты не нужны.",
-  },
-  kk: {
-    price: "Бағасы",
-    unpaid: "Төленбеген",
-    paid: "Төленді",
-    refunded: "Қайтарылды",
-    failed: "Төлем сәтсіз",
-    pending: "Өңделуде",
-    free: "Тегін сабақ",
-    pay: "Төлеу",
-    paying: "Төленуде…",
-    method: "Төлеу тәсілі",
-    card: "Карта (демо)",
-    kaspi: "Kaspi (демо)",
-    cash: "Залда қолма-қол",
-    success: "Төлем сәтті өтті:",
-    alreadyPaid: "Бұл брондау бұрын төленген.",
-    notActive: "Тек белсенді брондауды төлеуге болады.",
-    notFound: "Брондау табылмады.",
-    generic: "Төлем өтпеді. Қайта көріңіз.",
-    demoNote: "Демо төлем — карта деректері қажет емес.",
-  },
-} as const;
-
-function formatPrice(value: string, language: Language): string {
-  const locale = language === "en" ? "en-US" : language === "ru" ? "ru-RU" : "kk-KZ";
-  return new Intl.NumberFormat(locale, { maximumFractionDigits: 0 }).format(Number(value)) + " ₸";
-}
+type T = typeof messages.en;
+const locale = (language: Language) => language === "en" ? "en-US" : language === "ru" ? "ru-RU" : "kk-KZ";
 
 export default function PaymentBox(props: {
   token: string;
   payment: MyBookingPayment;
   language: Language;
+  t: T;
   disabled?: boolean;
-  onPaid: (message: string) => void;
+  onCheckoutStarted: (message: string) => void | Promise<void>;
+  onManagePaymentMethods: () => void;
 }) {
-  const { payment, language } = props;
-  const t = text[language];
-  const [method, setMethod] = useState<PaymentMethod>("card");
+  const translationsRef = useRef(props.t);
+  translationsRef.current = props.t;
   const [paying, setPaying] = useState(false);
+  const [cancelling, setCancelling] = useState(false);
   const [error, setError] = useState("");
+  const [methods, setMethods] = useState<SavedPaymentMethod[]>([]);
+  const [selectedMethod, setSelectedMethod] = useState<PaymentChoice | "apple_pay">("apple_pay");
+  const [loadingMethods, setLoadingMethods] = useState(true);
+  const [methodsError, setMethodsError] = useState("");
+  const [reloadMethods, setReloadMethods] = useState(0);
+  const amount = Number(props.payment.price);
+  const price = Number.isFinite(amount)
+    ? new Intl.NumberFormat(locale(props.language), { style: "currency", currency: "KZT", maximumFractionDigits: 2 }).format(amount)
+    : props.t.notAvailable;
+  const status = props.payment.payment_status;
+  const statusText = status === "paid" ? props.t.statusPaid
+    : status === "pending" ? props.t.statusUnpaid
+      : status === "refunded" ? props.t.statusRefunded
+        : status === "failed" ? props.t.statusFailed
+          : status === "free" ? props.t.statusFree
+            : props.t.statusUnpaid;
 
-  if (payment.payment_status === "free") {
-    return <div className="payment-box"><span className="payment-status status-free">{t.free}</span></div>;
-  }
-
-  const isPaid = payment.payment_status === "paid";
-  const statusLabel =
-    payment.payment_status === "paid" ? t.paid
-      : payment.payment_status === "refunded" ? t.refunded
-        : payment.payment_status === "failed" ? t.failed
-          : payment.payment_status === "pending" ? t.pending
-            : t.unpaid;
+  useEffect(() => {
+    let active = true;
+    setLoadingMethods(true);
+    setMethodsError("");
+    api.paymentMethods(props.token).then((items) => {
+      if (!active) return;
+      const supported = items.filter(isVisaPaymentMethod);
+      setMethods(supported);
+      setSelectedMethod((current) => current === "apple_pay" || supported.some((method) => method.id === current) ? current : supported[0]?.id ?? "apple_pay");
+    }).catch((reason) => {
+      if (active) setMethodsError(paymentErrorMessage(reason, translationsRef.current));
+    }).finally(() => { if (active) setLoadingMethods(false); });
+    return () => { active = false; };
+  }, [props.token, reloadMethods]);
 
   async function pay() {
     setPaying(true);
     setError("");
     try {
-      await api.pay(props.token, payment.booking_id, method);
-      props.onPaid(t.success + " " + payment.class_title + ".");
+      await api.demoPayBooking(props.token, props.payment.booking_id, selectedMethod);
+      await props.onCheckoutStarted(props.t.demoPaymentSuccess);
     } catch (reason) {
-      const detail = reason instanceof ApiError ? reason.message : "";
-      setError(
-        detail === "This booking is already paid." ? t.alreadyPaid
-          : detail === "Only an active booking can be paid." ? t.notActive
-            : detail === "This booking could not be found." ? t.notFound
-              : t.generic,
-      );
+      setError(paymentErrorMessage(reason, props.t));
     } finally {
       setPaying(false);
     }
   }
 
-  return (
-    <div className="payment-box">
-      <div className="payment-line">
-        <span>{t.price}: <strong>{formatPrice(payment.price, language)}</strong></span>
-        <span className={"payment-status status-" + payment.payment_status}>{statusLabel}</span>
-      </div>
-      {!isPaid && (
-        <div className="payment-line">
-          <select
-            aria-label={t.method}
-            value={method}
-            onChange={(event) => setMethod(event.target.value as PaymentMethod)}
-            disabled={paying || props.disabled}
-          >
-            <option value="card">{t.card}</option>
-            <option value="kaspi">{t.kaspi}</option>
-            <option value="cash">{t.cash}</option>
-          </select>
-          <button
-            type="button"
-            className="book-button payment-button"
-            onClick={() => void pay()}
-            disabled={paying || props.disabled}
-          >
-            {paying ? t.paying : t.pay}<span aria-hidden="true">↗</span>
-          </button>
-        </div>
-      )}
-      {!isPaid && <small className="payment-note">{t.demoNote}</small>}
-      {error && <div className="payment-error" role="alert">{error}</div>}
-    </div>
-  );
+  async function cancelPending() {
+    if (!props.payment.payment_id) return;
+    setCancelling(true);
+    setError("");
+    try {
+      await api.cancelCheckout(props.token, props.payment.payment_id);
+      await props.onCheckoutStarted(props.t.checkoutCancelled);
+    } catch (reason) {
+      setError(paymentErrorMessage(reason, props.t));
+    } finally {
+      setCancelling(false);
+    }
+  }
+
+  return <div className="payment-box">
+    <div className="payment-line"><span>{props.t.price}: <strong>{price}</strong></span><span className={`payment-status status-${status}`}>{statusText}</span></div>
+    {status === "pending" && <div className="payment-line"><button type="button" className="outline-button" disabled={cancelling || props.disabled || !props.payment.payment_id} onClick={() => void cancelPending()}>{cancelling ? props.t.saving : props.t.cancelCheckout}</button></div>}
+    {methodsError && <div className="message message-error" role="alert">{methodsError}<button type="button" className="text-button" onClick={() => setReloadMethods((value) => value + 1)}>{props.t.retry}</button></div>}
+    {status !== "paid" && status !== "free" && status !== "pending" && <>
+      {loadingMethods ? <small role="status">{props.t.loading}</small> : <label className="payment-method-select">{props.t.selectSavedPaymentMethod}
+        <select value={selectedMethod} onChange={(event) => setSelectedMethod(event.target.value === "apple_pay" ? "apple_pay" : Number(event.target.value))} disabled={paying || props.disabled}>
+          <option value="apple_pay">{props.t.applePay}</option>
+          {methods.map((method) => <option key={method.id} value={method.id}>{savedPaymentMethodLabel(method.brand, method.last4, props.t)}</option>)}
+        </select>
+      </label>}
+      {methods.length === 0 && <button type="button" className="text-button" onClick={props.onManagePaymentMethods}>{props.t.addVisaCard}</button>}
+      <div className="payment-line"><button type="button" className="book-button payment-button" disabled={paying || props.disabled || loadingMethods} onClick={() => void pay()}>{paying ? props.t.saving : props.t.payNow}</button></div>
+    </>}
+    {error && <div className="payment-error" role="alert">{error}</div>}
+  </div>;
 }

@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { Suspense, useEffect, useState } from "react";
 import type { MouseEvent, ReactNode } from "react";
 import type { Language, User } from "./types";
 import { messages } from "./i18n";
@@ -12,15 +12,23 @@ export type AppPage =
   | "manageClasses"
   | "users"
   | "adminBookings"
+  | "attendance"
   | "payments"
   | "adminPayments"
   | "notifications"
-  | "support";
+  | "support"
+  | "branches"
+  | "memberships"
+  | "guestPass"
+  | "reviews"
+  | "recovery"
+  | "checkout";
 
 export interface NavigationItem {
   page: AppPage;
   label: string;
   href: string;
+  group?: "discover" | "activity" | "management";
   badge?: number;
 }
 
@@ -51,13 +59,27 @@ function Icon({ page }: { page: AppPage }) {
     manageClasses: <><path d="M4 5h16M4 12h10M4 19h8" /><path d="m17 15 4 4-4 4" transform="translate(0 -2)" /></>,
     users: <><circle cx="9" cy="8" r="3" /><path d="M3 20v-1a6 6 0 0 1 12 0v1M16 5a3 3 0 0 1 0 6M18 14a5 5 0 0 1 3 5" /></>,
     adminBookings: <><path d="M5 4h14v17H5z" /><path d="M8 9h8M8 13h8M8 17h5" /></>,
+    attendance: <><circle cx="12" cy="12" r="9" /><path d="m8 12 2.5 2.5L16.5 8" /></>,
     payments: <><rect x="3" y="5" width="18" height="14" rx="2" /><path d="M3 10h18M7 15h4" /></>,
     adminPayments: <><rect x="3" y="5" width="18" height="14" rx="2" /><path d="M3 10h18M7 15h4" /></>,
     notifications: <><path d="M6 16v-5a6 6 0 0 1 12 0v5l1.5 2h-15z" /><path d="M10 20.5a2 2 0 0 0 4 0" /></>,
     support: <><path d="M4 5h16v12H9l-5 4z" /><path d="M8 9h8M8 13h5" /></>,
+    branches: <><path d="M4 20V7l8-4 8 4v13" /><path d="M9 20v-6h6v6M4 8h16" /></>,
+    memberships: <><path d="M4 6h16v14H4z" /><path d="M8 3v6M16 3v6M4 11h16M8 15h3" /></>,
+    guestPass: <><path d="M4 7h16v13H4z" /><path d="M8 7V5a4 4 0 0 1 8 0v2" /><path d="M12 12v3" /></>,
+    reviews: <><path d="m12 3 2.7 5.5 6.1.9-4.4 4.3 1 6.1-5.4-2.9-5.4 2.9 1-6.1L3.2 9.4l6.1-.9z" /></>,
+    recovery: <><path d="M4 7h16v13H4z" /><path d="m4 8 8 6 8-6" /><path d="M7 4h10" /></>,
+    checkout: <><rect x="3" y="5" width="18" height="14" rx="2" /><path d="M3 10h18M7 15h4" /></>,
   };
 
   return <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round">{paths[page]}</svg>;
+}
+
+function roleLabel(role: User["role"], t: AppLayoutProps["t"]): string {
+  if (role === "admin") return t.roleAdmin;
+  if (role === "staff") return t.roleStaff;
+  if (role === "trainer") return t.roleTrainer;
+  return t.roleMember;
 }
 
 export default function AppLayout(props: AppLayoutProps) {
@@ -104,46 +126,28 @@ export default function AppLayout(props: AppLayoutProps) {
         </a>
         <div className="sidebar-section-label">{props.t.navigation}</div>
         <nav className="sidebar-nav">
-          {props.navigation.map((item) => (
-            <a
-              className={`sidebar-link${props.page === item.page ? " active" : ""}`}
-              key={item.page}
-              href={item.href}
-              aria-current={props.page === item.page ? "page" : undefined}
-              onClick={(event) => handleNavigate(event, item.page)}
-            >
-              <Icon page={item.page} />
-              <span>{item.label}</span>
-              {item.badge ? <span className="sidebar-badge" aria-label={`${item.badge}`}>{item.badge}</span> : null}
-            </a>
-          ))}
+          {props.navigation.map((item, index) => {
+            const group = item.group ?? "discover";
+            const previousGroup = index > 0 ? props.navigation[index - 1].group ?? "discover" : null;
+            const groupLabel = group === "management" ? props.t.navManagement : group === "activity" ? props.t.navActivity : props.t.navDiscover;
+            return <div className="sidebar-nav-item" key={item.page}>
+              {group !== previousGroup && <div className="sidebar-group-label">{groupLabel}</div>}
+              <a
+                className={`sidebar-link${props.page === item.page ? " active" : ""}`}
+                href={item.href}
+                aria-current={props.page === item.page ? "page" : undefined}
+                onClick={(event) => handleNavigate(event, item.page)}
+              >
+                <Icon page={item.page} />
+                <span>{item.label}</span>
+                {item.badge ? <span className="sidebar-badge" aria-label={`${item.badge}`}>{item.badge}</span> : null}
+              </a>
+            </div>;
+          })}
         </nav>
 
         <div className="sidebar-bottom">
-          {props.user ? (
-            <>
-              <button className="sidebar-user" type="button" onClick={() => { closeMenu(); props.onAccount(); }}>
-                <span className="avatar">{props.user.name.slice(0, 1).toUpperCase()}</span>
-                <span className="sidebar-user-copy">
-                  <strong>{props.user.name}</strong>
-                  <small>{props.user.email}</small>
-                </span>
-                <span className="sidebar-account-arrow" aria-hidden="true">↗</span>
-              </button>
-              <button className="sidebar-signout" type="button" onClick={() => { closeMenu(); props.onLogout(); }} disabled={props.busy}>
-                <span aria-hidden="true">↗</span>{props.t.logout}
-              </button>
-            </>
-          ) : (
-            <div className="sidebar-guest-actions">
-              <button className="sidebar-login" type="button" onClick={() => { closeMenu(); props.onLogin(); }}>
-                {props.t.login}<span aria-hidden="true">↗</span>
-              </button>
-              <button className="sidebar-register" type="button" onClick={() => { closeMenu(); props.onRegister(); }}>
-                {props.t.register}<span aria-hidden="true">↗</span>
-              </button>
-            </div>
-          )}
+          {props.user && <button className="sidebar-signout" type="button" onClick={() => { closeMenu(); props.onLogout(); }} disabled={props.busy}>{props.t.logout}</button>}
           <div className="sidebar-language" aria-label={props.t.language}>
             {languageOptions.map((option) => (
               <button
@@ -175,7 +179,7 @@ export default function AppLayout(props: AppLayoutProps) {
             <span className="brand-mark"><span /></span>
             <span>form <i>&amp;</i> field</span>
           </a>
-          <span className="mobile-role-tag">{props.user?.role ? props.t[`role${props.user.role[0].toUpperCase()}${props.user.role.slice(1)}` as "roleMember" | "roleStaff" | "roleAdmin"] : ""}</span>
+          <span className="mobile-role-tag">{props.user ? roleLabel(props.user.role, props.t) : ""}</span>
           {props.user ? (
             <button className="topbar-account" type="button" onClick={props.onAccount} aria-label={`${props.t.myAccount}: ${props.user.name}`}>
               <span className="avatar">{props.user.name.slice(0, 1).toUpperCase()}</span>
@@ -191,12 +195,16 @@ export default function AppLayout(props: AppLayoutProps) {
         </header>
         <header className="workspace-page-header">
           <div>
-            <span className="workspace-eyebrow">{props.user?.role ? props.t[`role${props.user.role[0].toUpperCase()}${props.user.role.slice(1)}` as "roleMember" | "roleStaff" | "roleAdmin"] : props.t.welcome}</span>
+          <span className="workspace-eyebrow">{props.user ? roleLabel(props.user.role, props.t) : props.t.guestHeaderLabel}</span>
             <h1>{props.pageTitle}</h1>
           </div>
-          {props.user && <span className={`role-tag role-${props.user.role}`}>{props.t[`role${props.user.role[0].toUpperCase()}${props.user.role.slice(1)}` as "roleMember" | "roleStaff" | "roleAdmin"]}</span>}
+          {props.user && <span className={`role-tag role-${props.user.role}`}>{roleLabel(props.user.role, props.t)}</span>}
         </header>
-        <main className="workspace-content">{props.children}</main>
+        <main className="workspace-content">
+          <Suspense fallback={<div className="protected-page-loading" role="status" aria-live="polite">{props.t.loading}</div>}>
+            {props.children}
+          </Suspense>
+        </main>
         <footer className="workspace-footer">
           <a className="brand footer-brand" href="/dashboard" onClick={(event) => handleNavigate(event, "dashboard")}><span className="brand-mark"><span /></span><span>form <i>&amp;</i> field</span></a>
           <span>{props.t.footer}</span>

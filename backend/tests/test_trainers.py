@@ -1,3 +1,9 @@
+import os
+
+# Keep test collection isolated from the developer's configured database.
+os.environ["APP_ENV"] = "test"
+os.environ["DATABASE_URL"] = "sqlite://"
+
 import asyncio
 import json
 import tempfile
@@ -265,7 +271,8 @@ class TrainerApiTests(unittest.TestCase):
 
     def test_existing_auth_profile_booking_and_cancellation_smoke(self):
         registration = {
-            "name": "Test Member", "email": "new@example.test", "password": "strongpass123"
+            "name": "Test Member", "email": "new@example.test", "password": "strongpass123",
+            "date_of_birth": "1999-05-15", "terms_accepted": True, "privacy_accepted": True,
         }
         status_code, result = self.request("POST", "/api/auth/register", registration)
         self.assertEqual(status_code, 201)

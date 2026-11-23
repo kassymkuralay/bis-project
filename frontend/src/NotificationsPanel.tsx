@@ -3,25 +3,12 @@
 // read / unread status. Data comes from /api/notifications (backend/app/notifications.py).
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { ReactNode } from "react";
-import type { Language } from "./types";
+import { api } from "./api";
+import type { AppNotification, Language, NotificationKind } from "./types";
+import { formatLocalizedDate } from "./dateFormat";
 import "./notifications.css";
 
-const API_ROOT = import.meta.env.VITE_API_URL ?? "http://localhost:8000";
 const REFRESH_EVERY_MS = 20_000;
-
-type NotificationKind = "booking_confirmed" | "booking_cancelled" | "payment_confirmed" | "class_changed" | "other";
-
-interface AppNotification {
-  id: number;
-  kind: NotificationKind;
-  class_title: string;
-  class_starts_at: string | null;
-  amount: string | number | null;
-  is_read: boolean;
-  created_at: string | null;
-  title?: string;
-  message?: string;
-}
 
 const labels = {
   en: {
@@ -29,6 +16,7 @@ const labels = {
     unread: "unread", allRead: "All caught up", markAll: "Mark all as read", markOne: "Mark as read",
     emptyTitle: "No notifications yet", emptyHint: "Book a class and your confirmation will appear here.",
     loadError: "Could not load notifications.", newLabel: "New",
+    loading: "Loading notifications…", retry: "Retry",
     booking_confirmed: "Booking confirmed", booking_cancelled: "Booking cancelled",
     payment_confirmed: "Payment received", class_changed: "Schedule changed",
     other: "Notification",
@@ -39,6 +27,7 @@ const labels = {
     unread: "непрочитанных", allRead: "Всё прочитано", markAll: "Прочитать все", markOne: "Прочитано",
     emptyTitle: "Уведомлений пока нет", emptyHint: "Запишитесь на занятие, и подтверждение появится здесь.",
     loadError: "Не удалось загрузить уведомления.", newLabel: "Новое",
+    loading: "Загрузка уведомлений…", retry: "Повторить",
     booking_confirmed: "Бронирование подтверждено", booking_cancelled: "Бронирование отменено",
     payment_confirmed: "Оплата получена", class_changed: "Расписание изменено",
     other: "Уведомление",
@@ -49,6 +38,7 @@ const labels = {
     unread: "оқылмаған", allRead: "Барлығы оқылды", markAll: "Барлығын оқу", markOne: "Оқылды",
     emptyTitle: "Әзірге хабарлама жоқ", emptyHint: "Сабаққа жазылыңыз, растау осы жерде шығады.",
     loadError: "Хабарламаларды жүктеу мүмкін болмады.", newLabel: "Жаңа",
+    loading: "Хабарламалар жүктелуде…", retry: "Қайталау",
     booking_confirmed: "Брондау расталды", booking_cancelled: "Брондаудан бас тартылды",
     payment_confirmed: "Төлем қабылданды", class_changed: "Сабақ кестесі өзгерді",
     other: "Хабарлама",
@@ -59,15 +49,6 @@ const labels = {
 /** Page title for the sidebar and the page header. */
 export function notificationsTitle(language: Language): string {
   return labels[language].title;
-}
-
-async function request<T>(path: string, token: string, method = "GET"): Promise<T> {
-  const response = await fetch(API_ROOT + path, {
-    method,
-    headers: { Authorization: "Bearer " + token },
-  });
-  if (!response.ok) throw new Error(String(response.status));
-  return (await response.json()) as T;
 }
 
 /**
@@ -82,7 +63,7 @@ export function useUnreadNotifications(token: string, refreshKey: string): [numb
       setUnread(0);
       return;
     }
-    request<{ unread: number }>("/api/notifications/me/unread-count", token)
+    api.unreadNotificationCount(token)
       .then((result) => setUnread(result.unread))
       .catch(() => setUnread(0));
   }, [token]);
@@ -98,10 +79,7 @@ export function useUnreadNotifications(token: string, refreshKey: string): [numb
 }
 
 function formatDate(iso: string, language: Language): string {
-  const locale = language === "en" ? "en-GB" : language === "ru" ? "ru-RU" : "kk-KZ";
-  return new Date(iso).toLocaleString(locale, {
-    day: "2-digit", month: "short", hour: "2-digit", minute: "2-digit",
-  });
+  return formatLocalizedDate(new Date(iso), language, { day: "2-digit", month: "short", hour: "2-digit", minute: "2-digit" });
 }
 
 function KindIcon({ kind }: { kind: NotificationKind }) {
@@ -117,19 +95,27 @@ function KindIcon({ kind }: { kind: NotificationKind }) {
 
 export default function NotificationsPanel(props: { token: string; language: Language; onChange?: () => void }) {
   const t = labels[props.language];
+  const translationsRef = useRef(t);
+  translationsRef.current = t;
   const [items, setItems] = useState<AppNotification[] | null>(null);
   const [error, setError] = useState("");
+  const [loading, setLoading] = useState(true);
+  const hasLoadedRef = useRef(false);
   const unreadCount = (items ?? []).filter((item) => !item.is_read).length;
   const { onChange } = props;
 
   const load = useCallback(async () => {
+    if (!hasLoadedRef.current) setLoading(true);
     try {
-      setItems(await request<AppNotification[]>("/api/notifications/me", props.token));
+      setItems(await api.notifications(props.token));
+      hasLoadedRef.current = true;
       setError("");
     } catch {
-      setError(t.loadError);
+      setError(translationsRef.current.loadError);
+    } finally {
+      if (!hasLoadedRef.current) setLoading(false);
     }
-  }, [props.token, t.loadError]);
+  }, [props.token]);
 
   // Load on open, then check for new notifications every 20 seconds.
   useEffect(() => {
@@ -140,7 +126,7 @@ export default function NotificationsPanel(props: { token: string; language: Lan
 
   async function markOne(id: number) {
     try {
-      const updated = await request<AppNotification>(`/api/notifications/${id}/read`, props.token, "PATCH");
+      const updated = await api.markNotificationRead(props.token, id);
       setItems((current) => (current ?? []).map((item) => (item.id === id ? updated : item)));
       onChange?.();
     } catch {
@@ -150,7 +136,7 @@ export default function NotificationsPanel(props: { token: string; language: Lan
 
   async function markAll() {
     try {
-      await request("/api/notifications/me/read-all", props.token, "PATCH");
+      await api.markAllNotificationsRead(props.token);
       setItems((current) => (current ?? []).map((item) => ({ ...item, is_read: true })));
       onChange?.();
     } catch {
@@ -182,13 +168,15 @@ export default function NotificationsPanel(props: { token: string; language: Lan
 
       {error && <div className="message message-error" role="alert"><span aria-hidden="true">!</span>{error}</div>}
 
-      {items && items.length === 0 ? (
+      {loading && <div className="dashboard-empty" role="status">{t.loading}</div>}
+      {error && !loading && <button type="button" className="outline-button" onClick={() => void load()}>{t.retry}</button>}
+
+      {!loading && items && items.length === 0 ? (
         <div className="dashboard-empty">
-          <span className="empty-symbol" aria-hidden="true">✳</span>
           <strong>{t.emptyTitle}</strong>
           <span>{t.emptyHint}</span>
         </div>
-      ) : (
+      ) : !loading && items && items.length > 0 ? (
         <ul className="notification-cards">
           {(items ?? []).map((item) => (
             <li key={item.id} className={`notification-card kind-${item.kind}${item.is_read ? "" : " is-unread"}`}>
@@ -215,7 +203,7 @@ export default function NotificationsPanel(props: { token: string; language: Lan
             </li>
           ))}
         </ul>
-      )}
+      ) : null}
     </section>
   );
 }
@@ -275,7 +263,7 @@ export function NotificationToast(props: {
     if (!openedDashboard && !newArrived) return;
 
     // Show the newest unread notification; "+N" if there are more.
-    request<AppNotification[]>("/api/notifications/me", props.token)
+    api.notifications(props.token)
       .then((items) => {
         // Only notifications that were never shown in a toast before.
         const lastShown = readLastShown(props.userId);
