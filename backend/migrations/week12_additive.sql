@@ -1,6 +1,6 @@
 -- Additive Week 12 schema for feedback and account deactivation/session revocation.
--- Reviewed against the existing public schema on 2026-11-19.
--- This file has NOT been executed. Review and approve before applying it.
+-- The target already contains user_security and feedback. Keep this additive
+-- template for isolated databases; check existing objects before applying.
 BEGIN;
 
 CREATE TABLE IF NOT EXISTS public.user_security (

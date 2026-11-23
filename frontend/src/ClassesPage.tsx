@@ -1,7 +1,12 @@
-import type { Language, GymClass, Trainer } from "./types";
+import type { Branch, Language, GymClass, Trainer } from "./types";
 import type { messages } from "./i18n";
+import { formatLocalizedDate } from "./dateFormat";
 
 type Translations = typeof messages.en;
+
+function numberLocale(language: Language): string {
+  return language === "en" ? "en-US" : language === "ru" ? "ru-RU" : "kk-KZ";
+}
 
 interface ClassesPageProps {
   classes: GymClass[];
@@ -9,11 +14,16 @@ interface ClassesPageProps {
   t: Translations;
   search: string;
   trainers: Trainer[];
+  branches: Branch[];
+  branchFilter: string;
+  onBranchFilterChange: (value: string) => void;
   trainersLoading: boolean;
   dateFilter: string;
   trainerFilter: string;
   classTypes: string[];
   typeFilter: string;
+  difficulties: string[];
+  difficultyFilter: string;
   sortOrder: "asc" | "desc";
   loading: boolean;
   busy: boolean;
@@ -27,24 +37,21 @@ interface ClassesPageProps {
   onDateFilterChange: (value: string) => void;
   onTrainerFilterChange: (value: string) => void;
   onTypeFilterChange: (value: string) => void;
+  onDifficultyFilterChange: (value: string) => void;
   onSortChange: (value: "asc" | "desc") => void;
   onClearFilters: () => void;
   onClearError: () => void;
+  onRetry: () => void;
   onClearNotice: () => void;
-  onBook: (gymClass: GymClass) => void;
   onViewDetails: (gymClass: GymClass) => void;
   onEdit: (gymClass: GymClass) => void;
   onDelete: (classId: number) => void;
 }
 
-function dateLocale(language: Language): string {
-  return language === "en" ? "en-US" : language === "ru" ? "ru-RU" : "kk-KZ";
-}
-
 export default function ClassesPage(props: ClassesPageProps) {
   const { t } = props;
   const managementMode = props.managementMode ?? false;
-  const hasActiveFilters = Boolean(props.search.trim() || props.dateFilter || props.trainerFilter || props.typeFilter || props.sortOrder !== "asc");
+  const hasActiveFilters = Boolean(props.search.trim() || props.dateFilter || props.trainerFilter || props.typeFilter || props.difficultyFilter || props.branchFilter || props.sortOrder !== "asc");
   return (
     <section className="classes-page" id="schedule" aria-labelledby="classes-title">
       <div className="page-section-heading">
@@ -55,7 +62,7 @@ export default function ClassesPage(props: ClassesPageProps) {
         </div>
         <div className="schedule-date">
           <span className="date-dot" />
-          <span>{new Intl.DateTimeFormat(dateLocale(props.language), { weekday: "long", month: "short", day: "numeric" }).format(new Date())}</span>
+          <span>{formatLocalizedDate(new Date(), props.language, { weekday: "long", month: "short", day: "numeric" })}</span>
         </div>
       </div>
 
@@ -92,6 +99,20 @@ export default function ClassesPage(props: ClassesPageProps) {
             {props.classTypes.map((classType) => <option key={classType} value={classType}>{classType}</option>)}
           </select>
         </label>}
+        {props.difficulties.length > 0 && <label className="class-filter-control">
+          <span>{t.classDifficulty}</span>
+          <select value={props.difficultyFilter} onChange={(event) => props.onDifficultyFilterChange(event.target.value)}>
+            <option value="">{t.allDifficulties}</option>
+            {props.difficulties.map((difficulty) => <option key={difficulty} value={difficulty}>{difficulty}</option>)}
+          </select>
+        </label>}
+        {props.branches.length > 0 && <label className="class-filter-control">
+          <span>{t.branchFilter}</span>
+          <select value={props.branchFilter} onChange={(event) => props.onBranchFilterChange(event.target.value)}>
+            <option value="">{t.allBranches}</option>
+            {props.branches.filter((branch) => branch.is_active).map((branch) => <option key={branch.id} value={String(branch.id)}>{branch.branch_name}</option>)}
+          </select>
+        </label>}
         <label className="class-filter-control">
           <span>{t.sortByTime}</span>
           <select value={props.sortOrder} onChange={(event) => props.onSortChange(event.target.value as "asc" | "desc")}>
@@ -104,7 +125,7 @@ export default function ClassesPage(props: ClassesPageProps) {
           <select
             value={props.trainerFilter}
             onChange={(event) => props.onTrainerFilterChange(event.target.value)}
-            disabled={props.trainersLoading}
+            disabled={props.trainersLoading && props.trainers.length === 0}
             aria-busy={props.trainersLoading}
           >
             <option value="">{props.trainersLoading ? t.trainerLoading : t.allTrainers}</option>
@@ -125,6 +146,7 @@ export default function ClassesPage(props: ClassesPageProps) {
         <div className="message message-error" role="alert" aria-atomic="true">
           <span aria-hidden="true">!</span>{props.error}
           <button type="button" onClick={props.onClearError} aria-label={t.dismissMessage}>×</button>
+          <button type="button" className="text-button" onClick={props.onRetry}>{t.retry}</button>
         </div>
       )}
       {props.notice && (
@@ -138,26 +160,22 @@ export default function ClassesPage(props: ClassesPageProps) {
         <div className="empty-state" role="status"><span className="loading-dot" />{t.loading}</div>
       ) : props.classes.length === 0 ? (
         <div className="empty-state">
-          <span className="empty-symbol" aria-hidden="true">✳</span>
           <strong>{hasActiveFilters ? t.noClassesMatchFilters : t.noClasses}</strong>
           <span>{hasActiveFilters ? t.noClassesMatchFiltersHint : t.noClassesHint}</span>
           {hasActiveFilters && <button className="clear-class-filters empty-clear-filters" type="button" onClick={props.onClearFilters}>{t.clearFilters}</button>}
         </div>
       ) : (
         <div className="class-list">
-          {props.classes.map((gymClass, index) => (
+          {props.classes.map((gymClass) => (
             <ClassCard
               key={gymClass.id}
               gymClass={gymClass}
               language={props.language}
               t={t}
               booked={props.bookedClassIds.has(gymClass.id)}
-              loggedIn={props.loggedIn}
               manager={props.manager}
               managementMode={managementMode}
               busy={props.busy}
-              index={index}
-              onBook={() => props.onBook(gymClass)}
               onDetails={() => props.onViewDetails(gymClass)}
               onEdit={() => props.onEdit(gymClass)}
               onDelete={() => props.onDelete(gymClass.id)}
@@ -175,26 +193,26 @@ function ClassCard(props: {
   language: Language;
   t: Translations;
   booked: boolean;
-  loggedIn: boolean;
   manager: boolean;
   managementMode: boolean;
   busy: boolean;
-  index: number;
-  onBook: () => void;
   onDetails: () => void;
   onEdit: () => void;
   onDelete: () => void;
 }) {
   const { gymClass, language, t } = props;
   const start = new Date(gymClass.starts_at);
-  const locale = dateLocale(language);
-  const day = new Intl.DateTimeFormat(locale, { day: "2-digit" }).format(start);
-  const month = new Intl.DateTimeFormat(locale, { month: "short" }).format(start).replace(".", "").toUpperCase();
-  const time = new Intl.DateTimeFormat(locale, { hour: "2-digit", minute: "2-digit" }).format(start);
-  const dateLabel = new Intl.DateTimeFormat(locale, { weekday: "long", month: "long", day: "numeric", year: "numeric" }).format(start);
+  const day = formatLocalizedDate(start, language, { day: "2-digit" });
+  const month = formatLocalizedDate(start, language, { month: "short" }).replace(".", "").toUpperCase();
+  const time = formatLocalizedDate(start, language, { hour: "2-digit", minute: "2-digit" });
+  const dateLabel = formatLocalizedDate(start, language, { weekday: "long", month: "long", day: "numeric", year: "numeric" });
   const full = gymClass.remaining_capacity <= 0;
-  const statusLabel = props.booked ? t.statusBooked : full ? t.full : t.available;
-  const statusClass = props.booked ? "is-booked" : full ? "is-full" : "is-available";
+  const classStarted = Number.isFinite(start.getTime()) && start.getTime() <= Date.now();
+  const statusLabel = props.booked ? t.statusBooked : classStarted ? t.classAlreadyStarted : full ? t.full : t.available;
+  const statusClass = props.booked ? "is-booked" : classStarted ? "is-ended" : full ? "is-full" : "is-available";
+  const price = gymClass.price == null || !Number.isFinite(Number(gymClass.price))
+    ? t.notAvailable
+    : new Intl.NumberFormat(numberLocale(language), { style: "currency", currency: "KZT", maximumFractionDigits: 0 }).format(Number(gymClass.price));
 
   return (
     <article
@@ -215,7 +233,6 @@ function ClassCard(props: {
     >
       <div className="class-date" aria-label={`${dateLabel}, ${time}`}><span>{month}</span><strong>{day}</strong><small><time dateTime={gymClass.starts_at}>{time}</time></small></div>
       <div className="class-info">
-        <div className="class-index">{t.classIndex} / {String(props.index + 1).padStart(2, "0")}</div>
         <div className="class-title-row">
           <h3>{gymClass.title}</h3>
           <span className={`class-status ${statusClass}`}>{statusLabel}</span>
@@ -224,25 +241,18 @@ function ClassCard(props: {
         {gymClass.description?.trim() && <p>{gymClass.description}</p>}
         <div className="class-meta">
           <span className="class-trainer-meta"><span className="trainer-avatar">{gymClass.trainer.slice(0, 1).toUpperCase()}</span><span><small>{t.trainer}</small>{gymClass.trainer || t.notAvailable}</span></span><i />
-          {gymClass.location?.trim() && <><span className="class-meta-item"><small>{t.location}</small>{gymClass.location}</span><i /></>}
+          {gymClass.branch_name && <><span className="class-meta-item"><small>{t.branch}</small>{gymClass.branch_name}</span><i /></>}
+          {(gymClass.exact_location || gymClass.location)?.trim() && <><span className="class-meta-item"><small>{t.location}</small>{gymClass.exact_location || gymClass.location}</span><i /></>}
+          {gymClass.difficulty_level?.trim() && <><span className="class-meta-item"><small>{t.classDifficulty}</small>{gymClass.difficulty_level}</span><i /></>}
           <span className="class-meta-item"><small>{t.duration}</small>{gymClass.duration_minutes} {t.minutes}</span>
+          <span className="class-meta-item class-price-meta"><small>{t.price}</small>{price}</span>
         </div>
-        <div className={`availability ${full ? "unavailable" : ""}`}>
+        {!classStarted && <div className={`availability ${full ? "unavailable" : ""}`}>
           <span className="availability-dot" />{gymClass.remaining_capacity} {t.spaces}
-        </div>
+        </div>}
       </div>
       <div className="class-action">
         <button className="class-details-button" type="button" onClick={props.onDetails}>{t.viewDetails}<span aria-hidden="true">↗</span></button>
-        {!props.managementMode && (
-          <button
-            className={`book-button ${props.booked ? "is-booked" : ""}`}
-            onClick={props.onBook}
-            disabled={props.busy || (full && !props.booked)}
-          >
-            {props.booked ? t.cancel : props.loggedIn ? t.book : t.signInToBook}
-            <span aria-hidden="true">{props.booked ? "×" : "↗"}</span>
-          </button>
-        )}
         {props.manager && (
           <div className="class-admin-actions">
             <button type="button" onClick={props.onEdit}>{t.editClass}</button>

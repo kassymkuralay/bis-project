@@ -1,6 +1,8 @@
-import { useEffect } from "react";
-import type { GymClass, Language, User } from "./types";
+import { useEffect, useMemo, useRef, useState } from "react";
+import { ApiError, api } from "./api";
+import type { ClassReview, GymClass, Language, Membership, User } from "./types";
 import type { messages } from "./i18n";
+import { formatLocalizedDate } from "./dateFormat";
 
 type Translations = typeof messages.en;
 
@@ -13,31 +15,75 @@ export default function ClassDetailsModal(props: {
   language: Language;
   t: Translations;
   user: User | null;
+  memberships: Membership[];
   booked: boolean;
   busy: boolean;
   loading: boolean;
   error: string;
+  onRetry: () => void;
   onClose: () => void;
-  onBook: (gymClass: GymClass) => void;
+  onBook: (gymClass: GymClass, membershipId?: number) => void;
 }) {
   const { gymClass, language, t } = props;
+  const translationsRef = useRef(t);
+  translationsRef.current = t;
+  const [membershipChoice, setMembershipChoice] = useState("");
+  const [confirmingAction, setConfirmingAction] = useState<"book" | "cancel" | null>(null);
+  const [reviews, setReviews] = useState<ClassReview[]>([]);
+  const [reviewsLoading, setReviewsLoading] = useState(false);
+  const [reviewsError, setReviewsError] = useState("");
   const start = new Date(gymClass.starts_at);
   const dateText = Number.isNaN(start.getTime())
     ? t.notAvailable
-    : new Intl.DateTimeFormat(localeFor(language), { dateStyle: "full" }).format(start);
+    : formatLocalizedDate(start, language, { dateStyle: "full" });
   const startText = Number.isNaN(start.getTime())
     ? t.notAvailable
-    : new Intl.DateTimeFormat(localeFor(language), { hour: "2-digit", minute: "2-digit" }).format(start);
+    : formatLocalizedDate(start, language, { hour: "2-digit", minute: "2-digit" });
   const end = gymClass.ends_at ? new Date(gymClass.ends_at) : null;
   const endText = end && !Number.isNaN(end.getTime())
-    ? new Intl.DateTimeFormat(localeFor(language), { hour: "2-digit", minute: "2-digit" }).format(end)
+    ? formatLocalizedDate(end, language, { hour: "2-digit", minute: "2-digit" })
     : t.notAvailable;
+  const duration = gymClass.duration_minutes > 0 ? `${gymClass.duration_minutes} ${t.minutes}` : t.notAvailable;
   const amount = gymClass.price == null ? null : Number(gymClass.price);
   const priceText = amount !== null && Number.isFinite(amount)
     ? new Intl.NumberFormat(localeFor(language), { style: "currency", currency: "KZT", maximumFractionDigits: 2 }).format(amount)
     : t.notAvailable;
   const canBook = !props.user || props.user.role === "member";
   const full = gymClass.remaining_capacity <= 0;
+  const classStarted = Number.isFinite(start.getTime()) && start.getTime() <= Date.now();
+  const eligibleMemberships = useMemo(() => {
+    if (!gymClass.branch_id) return [];
+    const now = new Date();
+    const today = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}-${String(now.getDate()).padStart(2, "0")}`;
+    return props.memberships.filter((membership) =>
+      membership.status === "active" &&
+      membership.start_date !== null && membership.end_date !== null &&
+      membership.start_date <= today && membership.end_date >= today &&
+      (membership.access_scope === "all_branches" || membership.branch_id === gymClass.branch_id),
+    );
+  }, [gymClass.branch_id, props.memberships]);
+
+  useEffect(() => { setMembershipChoice(""); setConfirmingAction(null); }, [gymClass.id]);
+
+  const [reviewsReload, setReviewsReload] = useState(0);
+
+  useEffect(() => {
+    let active = true;
+    setReviewsLoading(true);
+    setReviewsError("");
+    api.classReviews(gymClass.id).then((items) => {
+      if (active) setReviews(items);
+    }).catch((reason) => {
+      if (!active) return;
+      setReviews([]);
+      setReviewsError(reason instanceof ApiError && reason.message === "This feature is unavailable until its approved additive database migration is applied."
+        ? t.featureMigrationRequired
+        : translationsRef.current.errorGeneric);
+    }).finally(() => {
+      if (active) setReviewsLoading(false);
+    });
+    return () => { active = false; };
+  }, [gymClass.id, reviewsReload]);
 
   useEffect(() => {
     const closeOnEscape = (event: KeyboardEvent) => {
@@ -47,38 +93,91 @@ export default function ClassDetailsModal(props: {
     return () => window.removeEventListener("keydown", closeOnEscape);
   }, [props.onClose]);
 
+  function continueBooking() {
+    if (!props.booked && classStarted) return;
+    if (props.booked) {
+      if (confirmingAction === "cancel") props.onBook(gymClass);
+      else setConfirmingAction("cancel");
+      return;
+    }
+    const needsConfirmation = Boolean(membershipChoice) || amount === 0;
+    if (needsConfirmation && confirmingAction !== "book") {
+      setConfirmingAction("book");
+      return;
+    }
+    props.onBook(gymClass, membershipChoice ? Number(membershipChoice) : undefined);
+  }
+
+  const priceKnown = amount !== null && Number.isFinite(amount);
+  const selectedMembership = eligibleMemberships.find((membership) => String(membership.id) === membershipChoice);
+
   return (
     <div className="class-details-backdrop" onMouseDown={(event) => { if (event.target === event.currentTarget) props.onClose(); }}>
       <section className="class-details-modal" role="dialog" aria-modal="true" aria-labelledby="class-details-title">
         <div className="class-details-heading">
           <div>
-            <span className="section-kicker">{t.classIndex} / {String(gymClass.id).padStart(2, "0")}</span>
             <h2 id="class-details-title">{gymClass.title}</h2>
           </div>
           <button className="close-button" type="button" onClick={props.onClose} aria-label={t.close}>×</button>
         </div>
         {props.loading && <div className="class-details-loading" role="status" aria-live="polite">{t.loading}</div>}
-        {props.error && <div className="message message-error" role="alert">{props.error}</div>}
+        {props.error && <div className="message message-error" role="alert">{props.error}<button type="button" className="text-button" onClick={props.onRetry}>{t.retry}</button></div>}
+        {props.booked ? <div className="class-booking-context is-confirmed" role="status">{t.statusBooked} · {t.alreadyBookedMessage}</div>
+          : classStarted ? <div className="class-booking-context is-unavailable" role="status">{t.classAlreadyStarted}</div>
+          : full ? <div className="class-booking-context is-unavailable" role="status">{t.full} · {t.classFullBookingUnavailable}</div>
+            : selectedMembership ? <div className="class-booking-context is-covered" role="status">{t.membershipCovered}: {selectedMembership.plan_name}</div>
+              : amount !== null && amount > 0 ? <div className="class-booking-context">{t.individualPayment}: <strong>{priceText}</strong></div>
+                : amount === 0 ? <div className="class-booking-context">{t.freeClassUseBooking}</div>
+                  : <div className="class-booking-context is-unavailable">{t.priceUnavailable}</div>}
         <dl className="class-details-grid">
           <div><dt>{t.className}</dt><dd>{gymClass.title || t.notAvailable}</dd></div>
           <div><dt>{t.filterByDate}</dt><dd>{dateText}</dd></div>
           <div><dt>{t.startTime}</dt><dd>{startText}</dd></div>
           <div><dt>{t.endTime}</dt><dd>{endText}</dd></div>
           <div><dt>{t.trainer}</dt><dd>{gymClass.trainer?.trim() || t.notAvailable}</dd></div>
+          {gymClass.trainer_specialization?.trim() && <div><dt>{t.trainerSpecialization}</dt><dd>{gymClass.trainer_specialization}</dd></div>}
+          {gymClass.branch_name?.trim() && <div><dt>{t.branch}</dt><dd>{gymClass.branch_name}{gymClass.branch_address ? ` · ${gymClass.branch_address}` : ""}</dd></div>}
+          {(gymClass.exact_location || gymClass.location)?.trim() && <div><dt>{t.exactLocation}</dt><dd>{gymClass.exact_location || gymClass.location}</dd></div>}
+          <div><dt>{t.duration}</dt><dd>{duration}</dd></div>
           <div><dt>{t.availableSeats}</dt><dd>{gymClass.remaining_capacity} / {gymClass.capacity}</dd></div>
+          {gymClass.difficulty_level?.trim() && <div><dt>{t.classDifficulty}</dt><dd>{gymClass.difficulty_level}</dd></div>}
           <div><dt>{t.price}</dt><dd>{priceText}</dd></div>
           {gymClass.class_type?.trim() && <div><dt>{t.classType}</dt><dd>{gymClass.class_type}</dd></div>}
           {gymClass.description?.trim() && <div className="class-details-description"><dt>{t.description}</dt><dd>{gymClass.description}</dd></div>}
+          {gymClass.what_to_bring?.trim() && <div className="class-details-description"><dt>{t.whatToBring}</dt><dd>{gymClass.what_to_bring}</dd></div>}
+          {gymClass.class_rules?.trim() && <div className="class-details-description"><dt>{t.classRules}</dt><dd>{gymClass.class_rules}</dd></div>}
+          {gymClass.cancellation_policy?.trim() && <div className="class-details-description"><dt>{t.cancellationPolicy}</dt><dd>{gymClass.cancellation_policy}</dd></div>}
         </dl>
+        <section className="class-reviews-preview" aria-labelledby="class-reviews-title">
+          <h3 id="class-reviews-title">{t.classReviews}</h3>
+          {reviewsLoading ? <p role="status">{t.loading}</p>
+            : reviewsError ? <div className="class-reviews-error" role="alert"><p>{reviewsError}</p><button className="text-button" type="button" onClick={() => setReviewsReload((value) => value + 1)}>{t.retry}</button></div>
+              : reviews.length ? <div className="class-reviews-list">{reviews.map((review) => <article key={review.id}>
+                <div><strong>{review.member_name || t.roleMember}</strong><span aria-label={`${review.rating} / 5`}>{"★".repeat(review.rating)}{"☆".repeat(5 - review.rating)}</span></div>
+                {review.comment && <p>{review.comment}</p>}
+              </article>)}</div>
+                : <p className="class-reviews-note">{t.classReviewsEmpty}</p>}
+        </section>
         <div className="class-details-actions">
+          {canBook && !props.booked && eligibleMemberships.length > 0 && <label className="class-membership-choice">
+            {t.bookingPaymentOption}
+            <select value={membershipChoice} onChange={(event) => setMembershipChoice(event.target.value)} disabled={props.loading || props.busy}>
+              <option value="">{t.individualPayment}</option>
+              {eligibleMemberships.map((membership) => <option key={membership.id} value={membership.id}>{membership.plan_name} · {t.membershipCovered}</option>)}
+            </select>
+          </label>}
           {canBook && <button
             type="button"
             className={`book-button ${props.booked ? "is-booked" : ""}`}
-            onClick={() => props.onBook(gymClass)}
-            disabled={props.loading || props.busy || (full && !props.booked)}
-          >{props.booked ? t.cancel : props.user ? t.book : t.signInToBook}<span aria-hidden="true">{props.booked ? "×" : "↗"}</span></button>}
+            onClick={continueBooking}
+            disabled={props.loading || props.busy || (full && !props.booked) || (!props.booked && (!priceKnown || classStarted))}
+          >{confirmingAction === "book" ? t.confirmBooking : confirmingAction === "cancel" ? t.confirmCancellation : props.booked ? t.cancel : classStarted ? t.classAlreadyStarted : !props.user ? t.signInToBook : membershipChoice || amount === 0 ? t.book : t.continueToPayment}<span aria-hidden="true">{props.booked ? "×" : "↗"}</span></button>}
           <button type="button" className="outline-button" onClick={props.onClose}>{t.close}</button>
         </div>
+        {confirmingAction && <div className="class-action-confirmation" role="status">
+          <p>{confirmingAction === "cancel" ? t.cancelBookingConfirm : t.confirmBookingPrompt}</p>
+          <button type="button" className="text-button" onClick={() => setConfirmingAction(null)} disabled={props.busy}>{t.keepClass}</button>
+        </div>}
       </section>
     </div>
   );

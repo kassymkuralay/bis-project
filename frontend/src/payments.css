@@ -25,6 +25,20 @@
   color: inherit;
 }
 
+.payment-method-select {
+  display: grid;
+  gap: 5px;
+  color: inherit;
+  font-size: 0.78rem;
+}
+.payment-method-select select {
+  min-height: 36px;
+  border-radius: var(--control-radius, 0);
+  border-color: var(--line, currentColor);
+  background: #fff;
+  color: inherit;
+}
+
 .payment-button {
   min-width: 0;
 }

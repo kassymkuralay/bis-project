@@ -1,8 +1,9 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import type { FormEvent } from "react";
 import { api, ApiError } from "./api";
-import type { FeedbackCategory, FeedbackResult, Language } from "./types";
+import type { AdminFeedbackResult, FeedbackCategory, Language } from "./types";
 import type { messages } from "./i18n";
+import { formatLocalizedDate } from "./dateFormat";
 
 type Translations = typeof messages.en;
 
@@ -18,27 +19,36 @@ export default function FeedbackPage(props: {
   token: string;
   language: Language;
   t: Translations;
+  manager: boolean;
 }) {
+  const translationsRef = useRef(props.t);
+  translationsRef.current = props.t;
+  const languageRef = useRef(props.language);
+  languageRef.current = props.language;
   const [category, setCategory] = useState<FeedbackCategory>("class");
   const [subject, setSubject] = useState("");
   const [message, setMessage] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
-  const [submissions, setSubmissions] = useState<FeedbackResult[]>([]);
+  const [submissions, setSubmissions] = useState<AdminFeedbackResult[]>([]);
   const [loading, setLoading] = useState(true);
+  const [statusBusyId, setStatusBusyId] = useState<number | null>(null);
 
   useEffect(() => {
     let active = true;
-    api.myFeedback(props.token).then((items) => {
+    const request = props.manager
+      ? api.adminFeedback(props.token)
+      : api.myFeedback(props.token).then((items) => items.map((item) => ({ ...item, user_id: 0, user_name: "", user_email: "" })));
+    request.then((items) => {
       if (active) setSubmissions(items);
     }).catch((reason) => {
-      if (active) setError(localizedFeedbackError(reason, props.t, props.language));
+      if (active) setError(localizedFeedbackError(reason, translationsRef.current, languageRef.current));
     }).finally(() => {
       if (active) setLoading(false);
     });
     return () => { active = false; };
-  }, [props.token, props.t.errorGeneric]);
+  }, [props.token, props.manager]);
 
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -47,7 +57,13 @@ export default function FeedbackPage(props: {
     setNotice("");
     try {
       const submitted = await api.submitFeedback(props.token, { category, subject: subject.trim(), message: message.trim() });
-      setSubmissions((current) => [submitted, ...current]);
+      if (props.manager) {
+        void api.adminFeedback(props.token).then(setSubmissions).catch(() => {
+          setSubmissions((current) => [{ ...submitted, user_id: 0, user_name: "", user_email: "" }, ...current]);
+        });
+      } else {
+        setSubmissions((current) => [{ ...submitted, user_id: 0, user_name: "", user_email: "" }, ...current]);
+      }
       setSubject("");
       setMessage("");
       setNotice(props.t.feedbackSuccess);
@@ -58,12 +74,27 @@ export default function FeedbackPage(props: {
     }
   }
 
+  async function changeStatus(item: AdminFeedbackResult, status: "new" | "reviewed" | "resolved") {
+    setStatusBusyId(item.id);
+    setError("");
+    setNotice("");
+    try {
+      const updated = await api.updateFeedbackStatus(props.token, item.id, status);
+      setSubmissions((current) => current.map((entry) => entry.id === updated.id ? updated : entry));
+      setNotice(props.t.feedbackStatusSaved);
+    } catch (reason) {
+      setError(localizedFeedbackError(reason, props.t, props.language));
+    } finally {
+      setStatusBusyId(null);
+    }
+  }
+
   return (
     <section className="feedback-page" aria-labelledby="feedback-page-title">
       <div className="page-section-heading">
         <div>
           <div className="section-kicker"><span>06</span> / {props.t.support}</div>
-          <h2 id="feedback-page-title">{props.t.feedbackTitle}<span className="heading-period">.</span></h2>
+          <h2 id="feedback-page-title">{props.manager ? props.t.feedbackInboxTitle : props.t.feedbackTitle}<span className="heading-period">.</span></h2>
           <p>{props.t.feedbackIntro}</p>
         </div>
       </div>
@@ -90,7 +121,7 @@ export default function FeedbackPage(props: {
         </button>
       </form>
       <section className="feedback-history" aria-labelledby="feedback-history-title">
-        <h3 id="feedback-history-title">{props.t.feedbackMySubmissions}</h3>
+        <h3 id="feedback-history-title">{props.manager ? props.t.feedbackInboxTitle : props.t.feedbackMySubmissions}</h3>
         {loading ? <div className="dashboard-empty" role="status">{props.t.feedbackLoading}</div>
           : submissions.length === 0 ? <div className="dashboard-empty">{props.t.feedbackEmpty}</div>
             : <div className="feedback-history-list">{submissions.map((item) => {
@@ -102,8 +133,16 @@ export default function FeedbackPage(props: {
                 : item.status === "reviewed" ? props.t.feedbackStatusReviewed
                   : item.status === "resolved" ? props.t.feedbackStatusResolved : item.status;
               return <article className="feedback-history-card" key={item.id}>
-                <div><strong>{item.subject}</strong><span>{categoryLabel} · {new Intl.DateTimeFormat(props.language === "en" ? "en-US" : props.language === "ru" ? "ru-RU" : "kk-KZ", { dateStyle: "medium" }).format(new Date(item.created_at))}</span></div>
-                <span className="feedback-status">{status}</span>
+                <div><strong>{item.subject}</strong><span>{categoryLabel} · {formatLocalizedDate(new Date(item.created_at), props.language, { dateStyle: "medium" })}</span>
+                  {props.manager && <span>{item.user_name}{item.user_email ? ` · ${item.user_email}` : ""}</span>}
+                </div>
+                {props.manager ? <label className="feedback-status-control"><span className="sr-only">{props.t.feedbackStatus}</span>
+                  <select value={item.status} disabled={statusBusyId === item.id} onChange={(event) => void changeStatus(item, event.target.value as "new" | "reviewed" | "resolved")}>
+                    <option value="new">{props.t.feedbackStatusNew}</option>
+                    <option value="reviewed">{props.t.feedbackStatusReviewed}</option>
+                    <option value="resolved">{props.t.feedbackStatusResolved}</option>
+                  </select>
+                </label> : <span className="feedback-status">{status}</span>}
                 <p>{item.message}</p>
               </article>;
             })}</div>}

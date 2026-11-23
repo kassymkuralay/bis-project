@@ -3,7 +3,10 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { api } from "./api";
 import type { Language, PaymentRecord } from "./types";
+import { messages } from "./i18n";
+import { formatLocalizedDate } from "./dateFormat";
 import "./payments.css";
+import { demoPaymentMethodLabel } from "./paymentMethodLabels";
 
 const text = {
   en: {
@@ -16,13 +19,13 @@ const text = {
     kicker: "Оплаты", title: "Оплаты", refresh: "Обновить", loading: "Загрузка…",
     empty: "Оплат пока нет.", error: "Не удалось загрузить оплаты.",
     member: "Участник", className: "Занятие", amount: "Сумма", method: "Способ",
-    status: "Статус", date: "Дата", revenue: "Оплачено всего", count: "Оплат",
+    status: "Статус", date: "Дата", revenue: "Сумма оплат", count: "Оплат",
   },
   kk: {
     kicker: "Төлемдер", title: "Төлемдер", refresh: "Жаңарту", loading: "Жүктелуде…",
     empty: "Әзірге төлем жоқ.", error: "Төлемдерді жүктеу мүмкін болмады.",
     member: "Мүше", className: "Сабақ", amount: "Сомасы", method: "Тәсілі",
-    status: "Статус", date: "Күні", revenue: "Барлығы төленді", count: "Төлемдер",
+    status: "Статус", date: "Күні", revenue: "Төлем сомасы", count: "Төлемдер",
   },
 } as const;
 
@@ -33,6 +36,7 @@ function locale(language: Language): string {
 export default function AdminPayments(props: { token: string; language: Language }) {
   const { token, language } = props;
   const t = text[language];
+  const appText = messages[language];
   const [items, setItems] = useState<PaymentRecord[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
@@ -72,6 +76,8 @@ export default function AdminPayments(props: { token: string; language: Language
         </button>
       </div>
 
+      <p className="payment-simulation-note" role="note">{appText.simulatedPaymentNotice}</p>
+
       <div className="admin-payments-stats">
         <div><span>{t.count}</span><strong>{items.length}</strong></div>
         <div><span>{t.revenue}</span><strong>{money(paidTotal)}</strong></div>
@@ -99,10 +105,10 @@ export default function AdminPayments(props: { token: string; language: Language
                   <td>{p.member_name}<small>{p.member_email}</small></td>
                   <td>{p.class_title ?? "—"}</td>
                   <td>{money(Number(p.amount))}</td>
-                  <td>{p.method ?? "—"}</td>
-                  <td><span className={"payment-status status-" + p.status}>{p.status}</span></td>
+                  <td>{p.method === "card" ? appText.paymentCard : p.method === "kaspi" ? appText.paymentKaspi : p.method === "cash" ? appText.paymentCash : demoPaymentMethodLabel(p.method, appText)}</td>
+                  <td><span className={"payment-status status-" + p.status}>{p.status === "paid" ? appText.statusPaid : p.status === "pending" ? appText.statusPending : p.status === "refunded" ? appText.statusRefunded : p.status === "failed" ? appText.statusFailed : p.status === "unpaid" ? appText.statusUnpaid : p.status}</span></td>
                   <td>{p.paid_at || p.created_at
-                    ? new Date(p.paid_at ?? p.created_at ?? "").toLocaleString(locale(language))
+                    ? formatLocalizedDate(new Date(p.paid_at ?? p.created_at ?? ""), language, { dateStyle: "medium", timeStyle: "short" })
                     : "—"}</td>
                 </tr>
               ))}

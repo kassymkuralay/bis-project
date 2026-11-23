@@ -1,47 +1,110 @@
 import type {
   AuthResult,
+  AttendanceCheckInResult,
+  Branch,
   Booking,
+  BookingHistoryItem,
   ClassDraft,
   FeedbackDraft,
+  AdminFeedbackResult,
+  AdminBookingRecord,
+  AdminOverviewData,
+  AppNotification,
   FeedbackResult,
+  GuestPass,
+  GuestPassRedemption,
+  ClassReview,
+  ReviewableClass,
   GymClass,
   MyBookingPayment,
-  PaymentMethod,
+  Membership,
+  MembershipPlan,
+  MemberAttendance,
   PaymentHistoryItem,
+  PaymentChoice,
   PaymentRecord,
+  SavedPaymentMethod,
   Role,
   Trainer,
+  TrainerCheckInCode,
+  TrainerDashboard,
   TrainerDraft,
   User,
 } from "./types";
 
-const API_ROOT = import.meta.env.VITE_API_URL ?? "http://localhost:8000";
+const API_ROOT = (import.meta.env.VITE_API_URL?.trim().replace(/\/+$/, "")) ||
+  (import.meta.env.DEV ? "http://localhost:8000" : "");
+const REQUEST_TIMEOUT_MS = 20_000;
+const inFlightGetRequests = new Map<string, Promise<unknown>>();
 
-class ApiError extends Error {}
+class ApiError extends Error {
+  constructor(message: string, readonly status?: number) {
+    super(message);
+    this.name = "ApiError";
+  }
+}
 
-async function request<T>(
+async function performRequest<T>(
   path: string,
   token?: string,
   init: RequestInit = {},
 ): Promise<T> {
+  if (!API_ROOT) {
+    throw new ApiError("The server connection is not configured. Please try again later.");
+  }
   const headers = new Headers(init.headers);
   if (init.body) headers.set("Content-Type", "application/json");
   if (token) headers.set("Authorization", "Bearer " + token);
-  const response = await fetch(API_ROOT + path, { ...init, headers });
-  if (response.status === 204) return undefined as T;
-  const data: unknown = await response.json().catch(() => null);
-  if (!response.ok) {
-    let message = "Something went wrong. Please try again.";
-    if (data && typeof data === "object" && "detail" in data) {
-      const detail = (data as { detail: unknown }).detail;
-      if (typeof detail === "string") message = detail;
-      else if (Array.isArray(detail) && detail[0] && "msg" in detail[0]) {
-        message = String(detail[0].msg).replace("Value error, ", "");
-      }
+  const controller = new AbortController();
+  const timeout = setTimeout(() => controller.abort(), REQUEST_TIMEOUT_MS);
+  try {
+    const response = await fetch(API_ROOT + path, { ...init, headers, signal: controller.signal });
+    if (response.status === 204) return undefined as T;
+    let data: unknown;
+    try {
+      data = await response.json();
+    } catch (reason) {
+      if (controller.signal.aborted) throw reason;
+      data = null;
     }
-    throw new ApiError(message);
+    if (!response.ok) {
+      let message = "Something went wrong. Please try again.";
+      if (data && typeof data === "object" && "detail" in data) {
+        const detail = (data as { detail: unknown }).detail;
+        if (typeof detail === "string") message = detail;
+        else if (Array.isArray(detail) && detail[0] && "msg" in detail[0]) {
+          message = String(detail[0].msg).replace("Value error, ", "");
+        }
+      }
+      throw new ApiError(message, response.status);
+    }
+    return data as T;
+  } catch (reason) {
+    if (controller.signal.aborted) {
+      throw new ApiError("The request timed out. Please try again.");
+    }
+    throw reason;
+  } finally {
+    clearTimeout(timeout);
   }
-  return data as T;
+}
+
+function request<T>(path: string, token?: string, init: RequestInit = {}): Promise<T> {
+  const method = (init.method ?? "GET").toUpperCase();
+  if (method !== "GET") return performRequest<T>(path, token, init);
+
+  // React StrictMode and adjacent pages can request the same read at once.
+  // Share only the in-flight request; mutations always cause a fresh read.
+  const key = `${token ?? "public"}:${path}`;
+  const existing = inFlightGetRequests.get(key);
+  if (existing) return existing as Promise<T>;
+
+  const pending = performRequest<T>(path, token, init);
+  inFlightGetRequests.set(key, pending);
+  void pending.finally(() => {
+    if (inFlightGetRequests.get(key) === pending) inFlightGetRequests.delete(key);
+  }).catch(() => undefined);
+  return pending;
 }
 
 const json = (method: string, body?: unknown): RequestInit => ({
@@ -49,41 +112,81 @@ const json = (method: string, body?: unknown): RequestInit => ({
   ...(body === undefined ? {} : { body: JSON.stringify(body) }),
 });
 
+export interface ClassQuery {
+  starts_on?: string;
+  trainer_id?: string;
+  class_type?: string;
+  branch_id?: string;
+  sort?: "asc" | "desc";
+}
+
 export const api = {
   login: (email: string, password: string) =>
     request<AuthResult>("/api/auth/login", undefined, json("POST", { email, password })),
-  register: (name: string, email: string, password: string) =>
+  register: (values: {
+    name: string; email: string; password: string; date_of_birth: string;
+    phone_number: string; gender: string; terms_accepted: boolean;
+    privacy_accepted: boolean; marketing_opt_in: boolean;
+  }) =>
     request<AuthResult>(
       "/api/auth/register",
       undefined,
-      json("POST", { name, email, password }),
+      json("POST", values),
     ),
   me: (token: string) => request<User>("/api/auth/me", token),
-  updateProfile: (token: string, values: { name: string; email: string }) =>
+  updateProfile: (token: string, values: { name?: string; email?: string; date_of_birth?: string | null; phone_number?: string | null; gender?: string | null }) =>
     request<User>("/api/auth/me", token, json("PATCH", values)),
   changePassword: (token: string, current_password: string, new_password: string) =>
     request<void>("/api/auth/change-password", token, json("POST", { current_password, new_password })),
   deactivateAccount: (token: string, current_password: string) =>
     request<void>("/api/auth/deactivate", token, json("POST", { current_password })),
+  setSecurityQuestion: (token: string, current_password: string, question_key: string, answer: string) =>
+    request<void>("/api/auth/security-question", token, json("PUT", { current_password, question_key, answer })),
+  requestPasswordReset: (email: string) =>
+    request<{ message: string }>("/api/auth/password-recovery/email", undefined, json("POST", { email })),
+  verifySecurityRecovery: (email: string, question_key: string, answer: string) =>
+    request<{ reset_token: string }>("/api/auth/password-recovery/security/verify", undefined, json("POST", { email, question_key, answer })),
+  resetPassword: (token: string, new_password: string) =>
+    request<void>("/api/auth/password-recovery/reset", undefined, json("POST", { token, new_password })),
   submitFeedback: (token: string, draft: FeedbackDraft) =>
     request<FeedbackResult>("/api/feedback", token, json("POST", draft)),
   myFeedback: (token: string) => request<FeedbackResult[]>("/api/feedback/me", token),
   logout: (token: string) => request<void>("/api/auth/logout", token, json("POST")),
-  classes: (search = "") =>
-    request<GymClass[]>("/api/classes?search=" + encodeURIComponent(search)),
+  classes: (search = "", query: ClassQuery = {}) => {
+    const params = new URLSearchParams({ search });
+    for (const [key, value] of Object.entries(query)) if (value) params.set(key, value);
+    return request<GymClass[]>("/api/classes?" + params.toString());
+  },
   classDetails: (classId: number) => request<GymClass>("/api/classes/" + classId),
   trainers: () => request<Trainer[]>("/api/trainers"),
+  branches: () => request<Branch[]>("/api/branches"),
+  managedBranches: (token: string) => request<Branch[]>("/api/manage/branches", token),
+  createBranch: (token: string, draft: Omit<Branch, "id" | "created_at">) => request<Branch>("/api/branches", token, json("POST", draft)),
+  updateBranch: (token: string, id: number, draft: Partial<Omit<Branch, "id" | "created_at">>) => request<Branch>("/api/branches/" + id, token, json("PATCH", draft)),
+  trainerBranches: (trainerId: number) => request<Branch[]>("/api/trainers/" + trainerId + "/branches"),
+  assignTrainerBranches: (token: string, trainerId: number, branch_ids: number[]) => request<Branch[]>("/api/trainers/" + trainerId + "/branches", token, json("PATCH", { branch_ids })),
   createTrainer: (token: string, draft: TrainerDraft) =>
     request<Trainer>("/api/trainers", token, json("POST", draft)),
   updateTrainer: (token: string, trainerId: number, draft: TrainerDraft) =>
     request<Trainer>("/api/trainers/" + trainerId, token, json("PATCH", draft)),
   deleteTrainer: (token: string, trainerId: number) =>
     request<void>("/api/trainers/" + trainerId, token, json("DELETE")),
-  book: (token: string, classId: number) =>
-    request<Booking>("/api/classes/" + classId + "/book", token, json("POST")),
+  book: (token: string, classId: number, membershipId?: number) =>
+    request<Booking>(
+      "/api/classes/" + classId + "/book",
+      token,
+      json("POST", membershipId ? { membership_id: membershipId } : {}),
+    ),
   cancel: (token: string, classId: number) =>
     request<void>("/api/classes/" + classId + "/booking", token, json("DELETE")),
   bookings: (token: string) => request<Booking[]>("/api/me/bookings", token),
+  bookingHistory: (token: string) => request<BookingHistoryItem[]>("/api/me/bookings/history", token),
+  memberAttendance: (token: string) => request<MemberAttendance[]>("/api/me/attendance", token),
+  checkInBooking: (token: string, bookingId: number, code: string) =>
+    request<AttendanceCheckInResult>("/api/me/bookings/" + bookingId + "/check-in", token, json("POST", { code })),
+  trainerDashboard: (token: string) => request<TrainerDashboard>("/api/trainer/dashboard", token),
+  trainerCheckInCode: (token: string, classId: number) =>
+    request<TrainerCheckInCode>("/api/trainer/classes/" + classId + "/check-in-code", token, json("POST")),
   createClass: (token: string, draft: ClassDraft) =>
     request<GymClass>("/api/classes", token, json("POST", draft)),
   updateClass: (token: string, classId: number, draft: ClassDraft) =>
@@ -98,23 +201,57 @@ export const api = {
     request<User[]>("/api/admin/users?search=" + encodeURIComponent(search), token),
   createUser: (
     token: string,
-    values: { name: string; email: string; password: string; role: Role },
+    values: { name: string; email: string; password: string; role: Role; trainer_id?: number | null },
   ) => request<User>("/api/admin/users", token, json("POST", values)),
-  updateUserRole: (token: string, userId: number, role: Role) =>
-    request<User>("/api/admin/users/" + userId, token, json("PATCH", { role })),
+  updateUserRole: (token: string, userId: number, role: Role, trainer_id?: number | null) =>
+    request<User>("/api/admin/users/" + userId, token, json("PATCH", { role, trainer_id: role === "trainer" ? trainer_id : null })),
   deleteUser: (token: string, userId: number) =>
     request<void>("/api/admin/users/" + userId, token, json("DELETE")),
+  setUserActive: (token: string, userId: number, is_active: boolean) =>
+    request<User>("/api/admin/users/" + userId + "/status", token, json("PATCH", { is_active })),
+  adminFeedback: (token: string) => request<AdminFeedbackResult[]>("/api/admin/feedback", token),
+  updateFeedbackStatus: (token: string, feedbackId: number, status: "new" | "reviewed" | "resolved") =>
+    request<AdminFeedbackResult>("/api/admin/feedback/" + feedbackId, token, json("PATCH", { status })),
+  adminOverview: (token: string) => request<AdminOverviewData>("/api/admin/overview", token),
+  adminBookings: (token: string, status = "") => request<AdminBookingRecord[]>("/api/admin/bookings" + (status ? "?status=" + encodeURIComponent(status) : ""), token),
+  notifications: (token: string) => request<AppNotification[]>("/api/notifications/me", token),
+  unreadNotificationCount: (token: string) => request<{ unread: number }>("/api/notifications/me/unread-count", token),
+  markNotificationRead: (token: string, id: number) => request<AppNotification>("/api/notifications/" + id + "/read", token, json("PATCH")),
+  markAllNotificationsRead: (token: string) => request<void>("/api/notifications/me/read-all", token, json("PATCH")),
+  guestPasses: (token: string) => request<GuestPass[]>("/api/me/guest-passes", token),
+  createGuestPass: (token: string) => request<GuestPass>("/api/me/guest-passes", token, json("POST")),
+  redeemGuestPass: (token: string, code: string) => request<GuestPassRedemption>("/api/guest-passes/redeem", token, json("POST", { code })),
+  reviewableClasses: (token: string) => request<ReviewableClass[]>("/api/me/reviewable-classes", token),
+  saveClassReview: (token: string, bookingId: number, rating: number, comment: string) => request<ClassReview>("/api/me/bookings/" + bookingId + "/review", token, json("PUT", { rating, comment })),
+  classReviews: (classId: number) => request<ClassReview[]>("/api/classes/" + classId + "/reviews"),
   // ---- Payment (Week 11, Gulnaz) ----
   myPayments: (token: string) =>
     request<MyBookingPayment[]>("/api/me/payments", token),
   paymentHistory: (token: string) =>
     request<PaymentHistoryItem[]>("/api/me/payment-history", token),
-  pay: (token: string, bookingId: number, method: PaymentMethod) =>
+  pay: (token: string, bookingId: number, paymentMethodId: number) =>
     request<PaymentRecord>(
       "/api/payments",
       token,
-      json("POST", { booking_id: bookingId, method }),
+      json("POST", { booking_id: bookingId, payment_method_id: paymentMethodId }),
     ),
+  demoPayBooking: (token: string, bookingId: number, choice: PaymentChoice) =>
+    request<PaymentRecord>("/api/payments/checkout", token, json("POST", { booking_id: bookingId, ...(typeof choice === "number" ? { payment_method_id: choice } : { payment_method: choice }) })),
+  demoPayClass: (token: string, classId: number, choice: PaymentChoice) =>
+    request<PaymentRecord>("/api/classes/" + classId + "/checkout", token, json("POST", typeof choice === "number" ? { payment_method_id: choice } : { payment_method: choice })),
+  cancelCheckout: (token: string, paymentId: number) =>
+    request<void>("/api/payments/" + paymentId + "/cancel", token, json("POST")),
+  paymentMethods: (token: string) => request<SavedPaymentMethod[]>("/api/me/payment-methods", token),
+  addPaymentMethod: (token: string, card_number: string, expiry: string) =>
+    request<SavedPaymentMethod>("/api/me/payment-methods", token, json("POST", { card_number, expiry })),
+  removePaymentMethod: (token: string, id: number) => request<void>("/api/me/payment-methods/" + id, token, json("DELETE")),
+  membershipPlans: () => request<MembershipPlan[]>("/api/membership-plans"),
+  managedMembershipPlans: (token: string) => request<MembershipPlan[]>("/api/manage/membership-plans", token),
+  createMembershipPlan: (token: string, draft: Omit<MembershipPlan, "id" | "created_at" | "price"> & { price: number }) => request<MembershipPlan>("/api/membership-plans", token, json("POST", draft)),
+  updateMembershipPlan: (token: string, id: number, draft: Partial<Omit<MembershipPlan, "id" | "created_at" | "price"> & { price: number }>) => request<MembershipPlan>("/api/membership-plans/" + id, token, json("PATCH", draft)),
+  myMemberships: (token: string) => request<Membership[]>("/api/me/memberships", token),
+  adminMemberships: (token: string) => request<Membership[]>("/api/admin/memberships", token),
+  startMembershipCheckout: (token: string, planId: number, branch_id: number | null, choice: PaymentChoice | null) => request<{ checkout_url: string | null; membership_id: number; payment_id: number | null; activated: boolean }>("/api/membership-plans/" + planId + "/checkout", token, json("POST", { branch_id, ...(typeof choice === "number" ? { payment_method_id: choice } : choice === "apple_pay" ? { payment_method: choice } : {}) })),
   adminPayments: (token: string) =>
     request<PaymentRecord[]>("/api/admin/payments", token),
 };

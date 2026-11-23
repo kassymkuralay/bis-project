@@ -1,0 +1,137 @@
+import { useEffect, useRef, useState } from "react";
+import { api } from "./api";
+import type { GymClass, Language, PaymentChoice, SavedPaymentMethod, User } from "./types";
+import type { messages } from "./i18n";
+import { formatLocalizedDate } from "./dateFormat";
+import { isVisaPaymentMethod, savedPaymentMethodLabel } from "./paymentMethodLabels";
+import { paymentErrorMessage } from "./paymentErrors";
+
+type Translations = typeof messages.en;
+
+function locale(language: Language) {
+  return language === "en" ? "en-US" : language === "ru" ? "ru-RU" : "kk-KZ";
+}
+
+function money(value: string | number | null | undefined, language: Language, unavailable: string) {
+  if (value == null || !Number.isFinite(Number(value))) return unavailable;
+  return new Intl.NumberFormat(locale(language), { style: "currency", currency: "KZT", maximumFractionDigits: 2 }).format(Number(value));
+}
+
+function dateTime(value: string | null | undefined, language: Language, unavailable: string) {
+  if (!value) return unavailable;
+  const date = new Date(value);
+  return Number.isNaN(date.getTime()) ? unavailable : formatLocalizedDate(date, language, { dateStyle: "full", timeStyle: "short" });
+}
+
+export default function CheckoutPage(props: {
+  gymClass: GymClass | null;
+  user: User | null;
+  token: string;
+  language: Language;
+  t: Translations;
+  loading: boolean;
+  busy: boolean;
+  error: string;
+  notice: string;
+  onBack: () => void;
+  onPay: (choice: PaymentChoice) => Promise<boolean>;
+  onSignIn: () => void;
+  onManagePaymentMethods: () => void;
+}) {
+  const item = props.gymClass;
+  const translationsRef = useRef(props.t);
+  translationsRef.current = props.t;
+  const amount = item?.price == null ? null : Number(item.price);
+  const priceKnown = amount !== null && Number.isFinite(amount) && amount > 0;
+  const [methods, setMethods] = useState<SavedPaymentMethod[]>([]);
+  const [methodsLoading, setMethodsLoading] = useState(false);
+  const [methodsError, setMethodsError] = useState("");
+  const [selectedMethod, setSelectedMethod] = useState<PaymentChoice | "">("apple_pay");
+  const [paid, setPaid] = useState(false);
+  const [reloadMethods, setReloadMethods] = useState(0);
+
+  useEffect(() => {
+    if (!props.token || props.user?.role !== "member") return;
+    let active = true;
+    setMethodsLoading(true);
+    api.paymentMethods(props.token)
+      .then((items) => {
+        if (!active) return;
+        const supported = items.filter(isVisaPaymentMethod);
+        setMethods(supported);
+        setSelectedMethod((current) => current === "apple_pay" || supported.some((method) => method.id === current) ? current : supported[0]?.id ?? "apple_pay");
+        setMethodsError("");
+      })
+      .catch((reason) => {
+        if (active) setMethodsError(paymentErrorMessage(reason, translationsRef.current));
+      })
+      .finally(() => { if (active) setMethodsLoading(false); });
+    return () => { active = false; };
+  }, [props.token, props.user?.role, reloadMethods]);
+
+  useEffect(() => { setPaid(false); }, [item?.id]);
+
+  async function pay() {
+    if (selectedMethod === "") return;
+    if (await props.onPay(selectedMethod)) setPaid(true);
+  }
+
+  return (
+    <section className="checkout-page" aria-labelledby="checkout-title">
+      <div className="page-section-heading">
+        <div>
+          <div className="section-kicker"><span>02</span> / {props.t.checkoutStep}</div>
+          <h2 id="checkout-title">{props.t.checkoutTitle}<span className="heading-period">.</span></h2>
+          <p>{props.t.checkoutIntro}</p>
+        </div>
+        <button className="text-button checkout-back" type="button" onClick={props.onBack}>← {props.t.backToClass}</button>
+      </div>
+
+      {!props.user && <div className="message message-error" role="alert">{props.t.loginRequired}<button className="outline-button" type="button" onClick={props.onSignIn}>{props.t.login}</button></div>}
+      {props.error && <div className="message message-error" role="alert" aria-atomic="true">{props.error}</div>}
+      {props.notice && <div className="message message-success" role="status" aria-live="polite">{props.notice}</div>}
+      {props.loading ? <div className="dashboard-empty" role="status" aria-live="polite">{props.t.loading}</div> : !item ? (
+        <div className="dashboard-empty"><strong>{props.t.checkoutClassMissing}</strong><button className="outline-button" type="button" onClick={props.onBack}>{props.t.browseClasses}</button></div>
+      ) : (
+        <div className="checkout-layout">
+          <article className="profile-page-card checkout-order-card">
+            <div className="checkout-card-heading"><div><span className="section-kicker">{props.t.orderSummary}</span><h3>{item.title}</h3></div><span className="checkout-price">{money(item.price, props.language, props.t.notAvailable)}</span></div>
+            <dl className="checkout-facts">
+              <div><dt>{props.t.trainer}</dt><dd>{item.trainer?.trim() || props.t.notAvailable}</dd></div>
+              <div><dt>{props.t.dateAndTime}</dt><dd>{dateTime(item.starts_at, props.language, props.t.notAvailable)}</dd></div>
+              <div><dt>{props.t.branch}</dt><dd>{item.branch_name?.trim() || props.t.notAvailable}</dd></div>
+              <div><dt>{props.t.location}</dt><dd>{item.exact_location?.trim() || item.location?.trim() || props.t.notAvailable}</dd></div>
+              <div><dt>{props.t.duration}</dt><dd>{item.duration_minutes > 0 ? `${item.duration_minutes} ${props.t.minutes}` : props.t.notAvailable}</dd></div>
+              <div><dt>{props.t.availableSeats}</dt><dd>{item.remaining_capacity} / {item.capacity}</dd></div>
+            </dl>
+          </article>
+
+          <aside className="profile-page-card checkout-payment-card" aria-labelledby="checkout-payment-title">
+            <span className="section-kicker">{props.t.paymentMethod}</span>
+            <h3 id="checkout-payment-title">{props.t.paymentMethods}</h3>
+            <p className="payment-simulation-note" role="note">{props.t.simulatedPaymentNotice}</p>
+            {methodsLoading ? <div className="dashboard-empty" role="status">{props.t.loading}</div> : (
+              <div className="checkout-method-list" role="radiogroup" aria-label={props.t.selectSavedPaymentMethod}>
+                <label className="checkout-method-option">
+                  <input type="radio" name="checkout-method" value="apple_pay" checked={selectedMethod === "apple_pay"} onChange={() => setSelectedMethod("apple_pay")} />
+                  <span><strong>{props.t.applePay}</strong><small>{props.t.applePayOneClick}</small></span>
+                </label>
+                {methods.map((method) => <label className="checkout-method-option" key={method.id}>
+                  <input type="radio" name="checkout-method" value={method.id} checked={selectedMethod === method.id} onChange={() => setSelectedMethod(method.id)} />
+                  <span><strong>{savedPaymentMethodLabel(method.brand, method.last4, props.t)}</strong></span>
+                </label>)}
+              </div>
+            )}
+            {!methodsLoading && methods.length === 0 && <button className="text-button" type="button" onClick={props.onManagePaymentMethods}>{props.t.addVisaCard}</button>}
+            {methodsError && <div className="message message-error" role="alert">{methodsError}<button type="button" className="text-button" onClick={() => setReloadMethods((value) => value + 1)}>{props.t.retry}</button></div>}
+            <div className="checkout-total"><span>{props.t.checkoutTotal}</span><strong>{money(item.price, props.language, props.t.notAvailable)}</strong></div>
+            {amount === 0 && <p className="checkout-inline-note">{props.t.freeClassUseBooking}</p>}
+            <button className="submit-button checkout-pay-button" type="button" onClick={() => void pay()} disabled={!props.user || !priceKnown || item.remaining_capacity <= 0 || props.busy || paid || selectedMethod === ""}>
+              {props.busy ? props.t.saving : paid ? props.t.statusPaid : props.t.payNow}
+            </button>
+          </aside>
+        </div>
+      )}
+    </section>
+  );
+}

@@ -8,17 +8,22 @@ configured SQLAlchemy dialect is PostgreSQL. No schema is created here.
 from __future__ import annotations
 
 import json
+import hashlib
+import hmac
+import smtplib
 import re
 import secrets
+import calendar
 from datetime import date, datetime, timedelta, timezone
 from decimal import Decimal
+from email.message import EmailMessage
 from typing import Annotated, Any, Literal
 from uuid import uuid4
 
-from fastapi import APIRouter, Depends, HTTPException, Query, status
+from fastapi import APIRouter, Body, Depends, HTTPException, Query, Request, status
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
-from pydantic import BaseModel
-from sqlalchemy import case, func, or_, select, update
+from pydantic import BaseModel, Field, ValidationError
+from sqlalchemy import case, delete, func, or_, select, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy import inspect
 from sqlalchemy.orm import Session, joinedload, selectinload
@@ -27,37 +32,102 @@ from sqlalchemy.dialects.sqlite import insert as sqlite_insert
 
 from app.auth import DbSession, read_token
 from app.postgres_models import (
+    PgBranch,
     PgBooking,
+    PgBookingEvent,
+    PgClassBookingHold,
     PgClass,
+    PgClassAttendance,
+    PgClassCheckinCode,
+    PgClassDetails,
     PgFeedback,
+    PgGuestPass,
+    PgClassReview,
     PgMember,
+    PgMemberConsent,
+    PgMemberProfileDetails,
+    PgMembership,
+    PgMembershipBookingUsage,
+    PgMembershipPlan,
     PgNotification,
     PgPayment,
+    PgPaymentMethod,
+    PgPasswordResetToken,
+    PgRecoveryRateLimit,
     PgRevokedToken,
     PgTrainer,
+    PgTrainerBranch,
     PgUser,
+    PgUserRecovery,
     PgUserSecurity,
 )
 from app.schemas import (
     AdminUserCreate,
+    AttendanceCheckInInput,
+    AttendanceCheckInOut,
+    AttendanceParticipantOut,
+    BookingRequest,
     BookingOut,
+    BookingHistoryEventOut,
+    BranchCreate,
+    BranchOut,
+    BranchUpdate,
     ClassCreate,
     ClassUpdate,
     AccountDeactivateInput,
+    AdminAccountStatusUpdate,
+    AdminFeedbackOut,
+    ClassReviewCreate,
+    ClassReviewOut,
     FeedbackCreate,
     FeedbackOut,
+    FeedbackStatusUpdate,
+    DemoPaymentInput,
+    DemoPaymentSelection,
+    DemoVisaCardCreate,
+    GuestPassOut,
+    GuestPassRedeemInput,
+    GuestPassRedeemOut,
     GymClassOut,
     LoginInput,
+    MembershipCheckoutInput,
+    MembershipCheckoutOut,
+    MembershipOut,
+    MembershipPlanCreate,
+    MembershipPlanOut,
+    MembershipPlanUpdate,
+    PasswordRecoveryRequest,
+    PasswordRecoveryReset,
+    SecurityQuestionUpdate,
+    SecurityRecoveryVerify,
+    PaymentMethodOut,
     ProfileUpdate,
+    ReviewableClassOut,
     PasswordChangeInput,
     RoleName,
     TokenOut,
     TrainerCreate,
     TrainerOut,
+    TrainerBranchUpdate,
+    TrainerCheckInCodeOut,
+    TrainerClassSessionOut,
+    TrainerDashboardOut,
+    MemberAttendanceOut,
     TrainerUpdate,
     UserCreate,
     UserOut,
     UserRoleUpdate,
+)
+from app.config import (
+    FRONTEND_BASE_URL,
+    PRIVACY_POLICY_VERSION,
+    SMTP_FROM,
+    SMTP_HOST,
+    SMTP_PASSWORD,
+    SMTP_PORT,
+    SMTP_USE_TLS,
+    SMTP_USERNAME,
+    TERMS_POLICY_VERSION,
 )
 from app.security import create_access_token, hash_password, verify_password
 
@@ -86,9 +156,8 @@ class UnreadCountCompat(BaseModel):
     unread: int
 
 
-class PaymentCreateCompat(BaseModel):
+class PaymentCreateCompat(DemoPaymentInput):
     booking_id: int
-    method: str = "card"
 
 
 class PaymentOutCompat(BaseModel):
@@ -114,10 +183,12 @@ class PaymentHistoryCompat(BaseModel):
     currency: str
     method: str | None
     status: str
+    membership_name: str | None = None
 
 
 class MyBookingPaymentCompat(BaseModel):
     booking_id: int
+    payment_id: int | None = None
     gym_class_id: int
     class_title: str
     starts_at: datetime
@@ -188,6 +259,11 @@ def _require_table(db: Session, table_name: str) -> None:
         )
 
 
+def _require_tables(db: Session, *table_names: str) -> None:
+    for table_name in table_names:
+        _require_table(db, table_name)
+
+
 def _bump_session_version(db: Session, user_id: int, *, deactivate: bool = False) -> None:
     now = datetime.now(timezone.utc)
     table = PgUserSecurity.__table__
@@ -245,35 +321,206 @@ def _member_for_user(db: Session, user_id: int) -> PgMember | None:
     )
 
 
-def _user_out(user: PgUser, member: PgMember | None = None) -> UserOut:
+def _member_profile_details(db: Session, member_id: int) -> PgMemberProfileDetails | None:
+    if not _table_exists(db, "member_profile_details"):
+        return None
+    return db.get(PgMemberProfileDetails, member_id)
+
+
+def _branch_out(item: PgBranch) -> BranchOut:
+    return BranchOut(
+        id=item.id, branch_name=item.name, description=item.description,
+        address=item.address, city=item.city, phone=item.phone,
+        opening_hours=item.opening_hours, facilities=item.facilities or [],
+        is_active=item.is_active, created_at=_utc(item.created_at),
+    )
+
+
+def _membership_out(db: Session, item: PgMembership) -> MembershipOut:
+    plan = db.get(PgMembershipPlan, item.plan_id)
+    branch = db.get(PgBranch, item.branch_id) if item.branch_id is not None else None
+    status_value = item.status
+    if status_value == "active" and item.end_date and item.end_date < date.today():
+        status_value = "expired"
+    if plan is None:
+        raise HTTPException(status_code=409, detail="Membership plan information is unavailable.")
+    return MembershipOut(
+        id=item.id, plan_id=plan.id, plan_name=plan.name, price=plan.price,
+        duration_months=plan.duration_months, access_scope=item.access_scope,
+        branch_id=item.branch_id, branch_name=branch.name if branch else None,
+        start_date=item.start_date, end_date=item.end_date, status=status_value,
+        payment_id=item.payment_id,
+    )
+
+
+def _add_months(value: date, months: int) -> date:
+    month_index = value.month - 1 + months
+    year = value.year + month_index // 12
+    month = month_index % 12 + 1
+    day = min(value.day, calendar.monthrange(year, month)[1])
+    return date(year, month, day)
+
+
+def _send_password_reset_email(email: str, raw_token: str) -> None:
+    if not SMTP_HOST or not SMTP_FROM:
+        raise RuntimeError("Password reset email is not configured.")
+    message = EmailMessage()
+    message["Subject"] = "Gym Booking System password reset"
+    message["From"] = SMTP_FROM
+    message["To"] = email
+    message.set_content(
+        "Use the link below to choose a new password. It expires in 20 minutes and can be used once.\n\n"
+        f"{FRONTEND_BASE_URL}/reset-password?token={raw_token}\n\n"
+        "If you did not request this, ignore this email."
+    )
+    with smtplib.SMTP(SMTP_HOST, SMTP_PORT, timeout=12) as smtp:
+        if SMTP_USE_TLS:
+            smtp.starttls()
+        if SMTP_USERNAME:
+            smtp.login(SMTP_USERNAME, SMTP_PASSWORD)
+        smtp.send_message(message)
+
+
+def _allow_recovery_request(db: Session, remote_host: str) -> bool:
+    _require_table(db, "recovery_request_limits")
+    now = datetime.now(timezone.utc)
+    cutoff = now - timedelta(minutes=15)
+    table = PgRecoveryRateLimit.__table__
+    insert = pg_insert if db.get_bind().dialect.name == "postgresql" else sqlite_insert
+    expired = table.c.window_started_at <= cutoff
+    statement = insert(table).values(
+        remote_key_hash=hashlib.sha256(remote_host.encode("utf-8", "ignore")).hexdigest(),
+        window_started_at=now,
+        request_count=1,
+    ).on_conflict_do_update(
+        index_elements=[table.c.remote_key_hash],
+        set_={
+            "window_started_at": case((expired, now), else_=table.c.window_started_at),
+            "request_count": case((expired, 1), else_=table.c.request_count + 1),
+        },
+    ).returning(table.c.request_count)
+    count = db.execute(statement).scalar_one()
+    db.commit()
+    return count <= 10
+
+
+def _age_on(birth_date: date | None, today: date | None = None) -> int | None:
+    if birth_date is None:
+        return None
+    today = today or date.today()
+    return today.year - birth_date.year - ((today.month, today.day) < (birth_date.month, birth_date.day))
+
+
+def _user_out(
+    user: PgUser,
+    member: PgMember | None = None,
+    details: PgMemberProfileDetails | None = None,
+) -> UserOut:
     profile = member or (user.member_profiles[0] if user.member_profiles else None)
+    trainer = user.trainer_record if _normal_role(user.role) == "trainer" else None
+    display_name = trainer.full_name if trainer else profile.full_name if profile else user.username
+    display_email = trainer.email if trainer else profile.email if profile else ""
     return UserOut(
         id=user.id,
         username=user.username,
-        name=profile.full_name if profile else user.username,
-        email=profile.email if profile else "",
+        name=display_name,
+        email=display_email,
         role=_normal_role(user.role),
-        created_at=_utc(profile.created_at) if profile else None,
+        trainer_id=user.trainer_id,
+        is_active=not (user.security and user.security.deactivated_at is not None),
+        created_at=_utc(trainer.created_at) if trainer else _utc(profile.created_at) if profile else None,
+        date_of_birth=details.date_of_birth if details else None,
+        age=_age_on(details.date_of_birth) if details else None,
+        phone_number=details.phone_number if details else None,
+        gender=details.gender if details else None,
     )
 
 
 def _class_out(item: PgClass) -> GymClassOut:
     start = _utc(item.starts_at) or item.starts_at
+    details = getattr(item, "_expansion_details", None)
+    branch = getattr(item, "_expansion_branch", None)
+    attached_count = getattr(item, "_active_booking_count", None)
+    active_booking_count = int(item.booked_count if attached_count is None else attached_count)
+    pending_hold_count = int(getattr(item, "pending_hold_count", 0))
     return GymClassOut(
         id=item.id,
         title=item.title,
-        description=item.description,
+        description=(details.description if details and details.description else item.description),
         trainer=item.trainer,
         trainer_id=item.trainer_id,
         starts_at=start,
         ends_at=_utc(item.ends_at),
         duration_minutes=item.duration_minutes,
         capacity=item.capacity,
-        booked_count=item.booked_count,
-        remaining_capacity=item.remaining_capacity,
-        location=item.location,
+        booked_count=active_booking_count + pending_hold_count,
+        remaining_capacity=max(0, item.capacity - active_booking_count - pending_hold_count),
+        location=(details.exact_location if details and details.exact_location else item.location),
         price=item.price,
+        branch_id=details.branch_id if details else None,
+        branch_name=branch.name if branch else None,
+        branch_address=branch.address if branch else None,
+        class_type=details.class_type if details else None,
+        difficulty_level=details.difficulty_level if details else None,
+        trainer_specialization=item.trainer_record.specialization if item.trainer_record else None,
+        exact_location=details.exact_location if details else None,
+        what_to_bring=details.what_to_bring if details else None,
+        class_rules=details.class_rules if details else None,
+        cancellation_policy=details.cancellation_policy if details else None,
     )
+
+
+def _attach_class_details(db: Session, rows: list[PgClass]) -> list[PgClass]:
+    if not rows:
+        return rows
+    class_ids = [row.id for row in rows]
+    active_counts = db.execute(
+        select(PgBooking.gym_class_id, func.count(PgBooking.id))
+        .where(PgBooking.gym_class_id.in_(class_ids), _active_expression())
+        .group_by(PgBooking.gym_class_id)
+    ).all()
+    active_by_class = {class_id: int(count) for class_id, count in active_counts}
+    for row in rows:
+        setattr(row, "_active_booking_count", active_by_class.get(row.id, 0))
+    _attach_pending_hold_counts(db, rows)
+    if not _table_exists(db, "class_details"):
+        return rows
+    details = db.scalars(
+        select(PgClassDetails).where(PgClassDetails.class_id.in_(class_ids))
+    ).all()
+    details_by_class = {item.class_id: item for item in details}
+    branch_ids = list({item.branch_id for item in details})
+    branches = db.scalars(select(PgBranch).where(PgBranch.id.in_(branch_ids))).all() if branch_ids else []
+    branches_by_id = {item.id: item for item in branches}
+    for row in rows:
+        detail = details_by_class.get(row.id)
+        setattr(row, "_expansion_details", detail)
+        setattr(row, "_expansion_branch", branches_by_id.get(detail.branch_id) if detail else None)
+    return rows
+
+
+def _attach_pending_hold_counts(db: Session, rows: list[PgClass]) -> None:
+    if not rows or not _table_exists(db, "class_booking_holds"):
+        return
+    now = datetime.now(timezone.utc)
+    counts = db.execute(
+        select(PgClassBookingHold.class_id, func.count(PgClassBookingHold.id))
+        .where(
+            PgClassBookingHold.class_id.in_([item.id for item in rows]),
+            PgClassBookingHold.status == "pending",
+            PgClassBookingHold.expires_at > now,
+        )
+        .group_by(PgClassBookingHold.class_id)
+    ).all()
+    by_class = {class_id: int(count) for class_id, count in counts}
+    for item in rows:
+        item.pending_hold_count = by_class.get(item.id, 0)
+
+
+def _class_metadata(db: Session, class_id: int) -> PgClassDetails | None:
+    if not _table_exists(db, "class_details"):
+        return None
+    return db.get(PgClassDetails, class_id)
 
 
 def _booking_out(item: PgBooking) -> BookingOut:
@@ -282,6 +529,24 @@ def _booking_out(item: PgBooking) -> BookingOut:
         status=_booking_status(item.status),
         created_at=None,
         gym_class=_class_out(item.gym_class),
+    )
+
+
+def _record_booking_event(db: Session, booking: PgBooking, status_value: str) -> None:
+    # The append-only history table is additive and not required until its
+    # reviewed migration is applied. Core booking operations remain available
+    # on the existing schema in the meantime.
+    if not _table_exists(db, "booking_events"):
+        return
+    db.add(
+        PgBookingEvent(
+            event_key=f"api-{uuid4().hex}",
+            booking_id=booking.id,
+            member_id=booking.member_id,
+            class_id=booking.gym_class_id,
+            status=status_value,
+            occurred_at=datetime.now(timezone.utc),
+        )
     )
 
 
@@ -301,12 +566,19 @@ def _trainer_out(item: PgTrainer) -> TrainerOut:
 def _payment_out(item: PgPayment) -> PaymentOutCompat:
     if item.booking is not None and item.booking.member_id != item.member_id:
         raise HTTPException(status_code=409, detail="The payment and booking member do not match.")
+    class_title = item.booking.gym_class.title if item.booking and item.booking.gym_class else None
+    db = Session.object_session(item)
+    if class_title is None and db and _table_exists(db, "class_booking_holds"):
+        hold = db.scalar(select(PgClassBookingHold).where(PgClassBookingHold.payment_id == item.id))
+        if hold:
+            gym_class = db.get(PgClass, hold.class_id)
+            class_title = gym_class.title if gym_class else None
     return PaymentOutCompat(
         id=item.id,
         booking_id=item.booking_id,
         member_name=item.member.full_name,
         member_email=item.member.email,
-        class_title=(item.booking.gym_class.title if item.booking and item.booking.gym_class else None),
+        class_title=class_title,
         amount=item.amount,
         currency=item.currency,
         method=item.method,
@@ -319,15 +591,31 @@ def _payment_out(item: PgPayment) -> PaymentOutCompat:
 def _payment_history_out(item: PgPayment) -> PaymentHistoryCompat:
     if item.booking is not None and item.booking.member_id != item.member_id:
         raise HTTPException(status_code=409, detail="The payment and booking member do not match.")
+    membership_name = None
+    db = Session.object_session(item)
+    class_title = item.booking.gym_class.title if item.booking and item.booking.gym_class else None
+    if db and item.booking is None and _table_exists(db, "class_booking_holds"):
+        hold = db.scalar(select(PgClassBookingHold).where(PgClassBookingHold.payment_id == item.id))
+        if hold:
+            gym_class = db.get(PgClass, hold.class_id)
+            class_title = gym_class.title if gym_class else None
+    if db and _table_exists(db, "memberships"):
+        membership = db.scalar(
+            select(PgMembership).where(PgMembership.payment_id == item.id)
+        )
+        if membership:
+            plan = db.get(PgMembershipPlan, membership.plan_id)
+            membership_name = plan.name if plan else None
     return PaymentHistoryCompat(
         id=item.id,
         booking_id=item.booking_id,
-        class_title=item.booking.gym_class.title if item.booking and item.booking.gym_class else None,
+        class_title=class_title,
         payment_date=_utc(item.paid_at or item.created_at),
         amount=item.amount,
         currency=item.currency,
         method=item.method,
         status=_payment_status(item.status),
+        membership_name=membership_name,
     )
 
 
@@ -468,6 +756,8 @@ def _create_unique_username(db: Session, email: str) -> str:
 
 
 def _member_required(db: Session, user: PgUser) -> PgMember:
+    if _normal_role(user.role) != "member":
+        raise HTTPException(status_code=403, detail="This action is available to Member accounts only.")
     member = _member_for_user(db, user.id)
     if member is None:
         raise HTTPException(status_code=403, detail="This action is available to member accounts with a member profile.")
@@ -476,6 +766,7 @@ def _member_required(db: Session, user: PgUser) -> PgMember:
 
 @router.post("/api/auth/register", response_model=TokenOut, status_code=201)
 def register(payload: UserCreate, db: DbSession) -> TokenOut:
+    _require_tables(db, "member_profile_details", "member_consents")
     if db.scalar(select(PgMember.id).where(func.lower(PgMember.email) == payload.email)):
         raise HTTPException(status_code=409, detail="An account with this email already exists.")
     user = PgUser(
@@ -491,13 +782,30 @@ def register(payload: UserCreate, db: DbSession) -> TokenOut:
     user.member_profiles.append(member)
     db.add(user)
     try:
+        db.flush()
+        now = _naive_utc(datetime.now(timezone.utc))
+        db.add(PgMemberProfileDetails(
+            member_id=member.id,
+            date_of_birth=payload.date_of_birth,
+            phone_number=payload.phone_number,
+            gender=payload.gender,
+        ))
+        db.add(PgMemberConsent(
+            member_id=member.id,
+            terms_accepted_at=now,
+            terms_policy_version=TERMS_POLICY_VERSION,
+            privacy_accepted_at=now,
+            privacy_policy_version=PRIVACY_POLICY_VERSION,
+            marketing_opt_in=payload.marketing_opt_in,
+            marketing_consented_at=now if payload.marketing_opt_in else None,
+        ))
         db.commit()
     except IntegrityError as exc:
         db.rollback()
         raise HTTPException(status_code=409, detail="An account with this email or username already exists.") from exc
     db.refresh(user)
     token, _jti, _expires = create_access_token(user.id)
-    return TokenOut(access_token=token, user=_user_out(user, member))
+    return TokenOut(access_token=token, user=_user_out(user, member, _member_profile_details(db, member.id)))
 
 
 @router.post("/api/auth/login", response_model=TokenOut)
@@ -509,11 +817,33 @@ def login(payload: LoginInput, db: DbSession) -> TokenOut:
         .where(func.lower(PgMember.email) == identifier.casefold())
         .limit(1)
     )
-    user = member.user if member else db.scalar(
-        select(PgUser)
-        .options(selectinload(PgUser.member_profiles))
-        .where(func.lower(PgUser.username) == identifier.casefold())
-    )
+    user = member.user if member else None
+    if user is None:
+        user = db.scalar(
+            select(PgUser)
+            .options(
+                selectinload(PgUser.member_profiles),
+                selectinload(PgUser.trainer_record),
+            )
+            .where(func.lower(PgUser.username) == identifier.casefold())
+        )
+    if user is None:
+        # Trainers have an explicit users.trainer_id link, not a members row.
+        # Accept the trainer email shown by the UI while keeping username login
+        # available and avoiding any automatic email-based account matching.
+        user = db.scalar(
+            select(PgUser)
+            .join(PgTrainer, PgUser.trainer_id == PgTrainer.id)
+            .options(
+                selectinload(PgUser.member_profiles),
+                selectinload(PgUser.trainer_record),
+            )
+            .where(
+                func.lower(PgTrainer.email) == identifier.casefold(),
+                func.lower(PgUser.role) == "trainer",
+            )
+            .limit(1)
+        )
     security = (
         db.get(PgUserSecurity, user.id)
         if user and _table_exists(db, "user_security")
@@ -529,34 +859,49 @@ def login(payload: LoginInput, db: DbSession) -> TokenOut:
     token, _jti, _expires = create_access_token(
         user.id, {"sv": security.session_version if security else 0}
     )
-    return TokenOut(access_token=token, user=_user_out(user, member))
+    details = _member_profile_details(db, member.id) if member else None
+    return TokenOut(access_token=token, user=_user_out(user, member, details))
 
 
 @router.get("/api/auth/me", response_model=UserOut)
-def get_me(user: PgCurrentUser) -> UserOut:
-    return _user_out(user)
+def get_me(db: DbSession, user: PgCurrentUser) -> UserOut:
+    member = _member_for_user(db, user.id)
+    return _user_out(user, member, _member_profile_details(db, member.id) if member else None)
 
 
 @router.patch("/api/auth/me", response_model=UserOut)
 def update_my_profile(payload: ProfileUpdate, db: DbSession, user: PgCurrentUser) -> UserOut:
     member = _member_required(db, user)
-    duplicate = db.scalar(
-        select(PgMember.id).where(
-            func.lower(PgMember.email) == payload.email,
-            PgMember.id != member.id,
+    changes = payload.model_dump(exclude_unset=True)
+    if payload.email is not None:
+        duplicate = db.scalar(
+            select(PgMember.id).where(
+                func.lower(PgMember.email) == payload.email,
+                PgMember.id != member.id,
+            )
         )
-    )
-    if duplicate is not None:
-        raise HTTPException(status_code=409, detail="An account with this email already exists.")
-    member.full_name = payload.name
-    member.email = payload.email
+        if duplicate is not None:
+            raise HTTPException(status_code=409, detail="An account with this email already exists.")
+        member.email = payload.email
+    if payload.name is not None:
+        member.full_name = payload.name
+    profile_fields = {key: value for key, value in changes.items() if key in {"date_of_birth", "phone_number", "gender"}}
+    details = None
+    if profile_fields:
+        _require_table(db, "member_profile_details")
+        details = _member_profile_details(db, member.id)
+        if details is None:
+            details = PgMemberProfileDetails(member_id=member.id)
+            db.add(details)
+        for field, value in profile_fields.items():
+            setattr(details, field, value)
     try:
         db.commit()
     except IntegrityError as exc:
         db.rollback()
         raise HTTPException(status_code=409, detail="An account with this email already exists.") from exc
     db.refresh(member)
-    return _user_out(user, member)
+    return _user_out(user, member, _member_profile_details(db, member.id))
 
 
 @router.post("/api/auth/change-password", status_code=204)
@@ -573,6 +918,141 @@ def change_password(
     if verify_password(payload.new_password, user.password_hash):
         raise HTTPException(status_code=422, detail="Choose a password different from the current one.")
     user.password_hash = hash_password(payload.new_password)
+    _bump_session_version(db, user.id)
+    db.commit()
+
+
+@router.put("/api/auth/security-question", status_code=204)
+def update_security_question(
+    payload: SecurityQuestionUpdate, db: DbSession, user: PgCurrentUser
+) -> None:
+    _require_table(db, "user_recovery")
+    if not verify_password(payload.current_password, user.password_hash):
+        raise HTTPException(status_code=400, detail="Current password is incorrect.")
+    insert = pg_insert if db.get_bind().dialect.name == "postgresql" else sqlite_insert
+    statement = insert(PgUserRecovery.__table__).values(
+        user_id=user.id,
+        question_key=payload.question_key,
+        answer_hash=hash_password(payload.answer),
+        failed_attempts=0,
+        locked_until=None,
+        updated_at=datetime.now(timezone.utc),
+    ).on_conflict_do_update(
+        index_elements=[PgUserRecovery.user_id],
+        set_={
+            "question_key": payload.question_key,
+            "answer_hash": hash_password(payload.answer),
+            "failed_attempts": 0,
+            "locked_until": None,
+            "updated_at": datetime.now(timezone.utc),
+        },
+    )
+    db.execute(statement)
+    db.commit()
+
+
+@router.post("/api/auth/password-recovery/email")
+def request_email_password_reset(
+    payload: PasswordRecoveryRequest, request: Request, db: DbSession
+) -> dict[str, str]:
+    _require_table(db, "password_reset_tokens")
+    generic = {"message": "If the account can receive recovery email, instructions will be sent shortly."}
+    remote_host = request.client.host if request.client else "unknown"
+    if not _allow_recovery_request(db, remote_host):
+        return generic
+    member = db.scalar(
+        select(PgMember)
+        .options(joinedload(PgMember.user))
+        .where(func.lower(PgMember.email) == payload.email)
+        .limit(1)
+    )
+    if member is None:
+        # Keep the public response identical for unknown emails.
+        verify_password("recovery-request-padding", DUMMY_PASSWORD_HASH)
+        return generic
+    if _table_exists(db, "user_security"):
+        security = db.get(PgUserSecurity, member.user_id)
+        if security and security.deactivated_at is not None:
+            return generic
+    recent_count = db.scalar(
+        select(func.count(PgPasswordResetToken.token_hash)).where(
+            PgPasswordResetToken.user_id == member.user_id,
+            PgPasswordResetToken.created_at >= datetime.now(timezone.utc) - timedelta(minutes=15),
+        )
+    ) or 0
+    if recent_count >= 3:
+        return generic
+    raw_token = secrets.token_urlsafe(32)
+    row = PgPasswordResetToken(
+        token_hash=hashlib.sha256(raw_token.encode()).hexdigest(),
+        user_id=member.user_id,
+        expires_at=datetime.now(timezone.utc) + timedelta(minutes=20),
+    )
+    db.add(row)
+    try:
+        _send_password_reset_email(member.email, raw_token)
+        db.commit()
+    except Exception:
+        db.rollback()
+        # Do not log the token or disclose provider/account state in the response.
+    return generic
+
+
+@router.post("/api/auth/password-recovery/security/verify")
+def verify_security_recovery(
+    payload: SecurityRecoveryVerify, request: Request, db: DbSession
+) -> dict[str, str]:
+    _require_tables(db, "user_recovery", "password_reset_tokens")
+    remote_host = request.client.host if request.client else "unknown"
+    if not _allow_recovery_request(db, remote_host):
+        raise HTTPException(status_code=400, detail="Recovery details could not be verified.")
+    member = db.scalar(
+        select(PgMember)
+        .where(func.lower(PgMember.email) == payload.email)
+        .limit(1)
+    )
+    recovery = db.get(PgUserRecovery, member.user_id, with_for_update=True) if member else None
+    now = datetime.now(timezone.utc)
+    if recovery is None or (recovery.locked_until and recovery.locked_until > now):
+        raise HTTPException(status_code=400, detail="Recovery details could not be verified.")
+    correct = recovery.question_key == payload.question_key and verify_password(payload.answer, recovery.answer_hash)
+    if not correct:
+        recovery.failed_attempts = 0 if recovery.locked_until and recovery.locked_until <= now else recovery.failed_attempts + 1
+        if recovery.failed_attempts >= 5:
+            recovery.locked_until = now + timedelta(minutes=15)
+            recovery.failed_attempts = 0
+        recovery.updated_at = now
+        db.commit()
+        raise HTTPException(status_code=400, detail="Recovery details could not be verified.")
+    recovery.failed_attempts = 0
+    recovery.locked_until = None
+    recovery.updated_at = now
+    raw_token = secrets.token_urlsafe(32)
+    db.add(PgPasswordResetToken(
+        token_hash=hashlib.sha256(raw_token.encode()).hexdigest(),
+        user_id=member.user_id,
+        expires_at=now + timedelta(minutes=10),
+    ))
+    db.commit()
+    return {"reset_token": raw_token}
+
+
+@router.post("/api/auth/password-recovery/reset", status_code=204)
+def reset_password(payload: PasswordRecoveryReset, db: DbSession) -> None:
+    _require_tables(db, "password_reset_tokens", "user_security")
+    digest = hashlib.sha256(payload.token.encode()).hexdigest()
+    reset = db.scalar(select(PgPasswordResetToken).where(PgPasswordResetToken.token_hash == digest).with_for_update())
+    now = datetime.now(timezone.utc)
+    if reset is None or reset.used_at is not None or (_utc(reset.expires_at) or now) <= now:
+        raise HTTPException(status_code=400, detail="This recovery link is invalid or expired.")
+    user = db.get(PgUser, reset.user_id, with_for_update=True)
+    if user is None:
+        raise HTTPException(status_code=400, detail="This recovery link is invalid or expired.")
+    security = db.get(PgUserSecurity, user.id)
+    if security and security.deactivated_at is not None:
+        raise HTTPException(status_code=400, detail="This recovery link is invalid or expired.")
+    user.password_hash = hash_password(payload.new_password)
+    reset.used_at = now
     _bump_session_version(db, user.id)
     db.commit()
 
@@ -635,6 +1115,65 @@ def my_feedback(db: DbSession, user: PgCurrentUser) -> list[FeedbackOut]:
     ]
 
 
+@router.get("/api/admin/feedback", response_model=list[AdminFeedbackOut])
+def admin_feedback(db: DbSession, _manager: PgManagers) -> list[AdminFeedbackOut]:
+    """Let staff and admins triage submitted feedback without exposing it publicly."""
+    _require_table(db, "feedback")
+    items = db.scalars(
+        select(PgFeedback)
+        .order_by(PgFeedback.created_at.desc(), PgFeedback.id.desc())
+        .limit(200)
+    ).all()
+    results: list[AdminFeedbackOut] = []
+    for item in items:
+        owner = db.get(PgUser, item.user_id)
+        member = _member_for_user(db, item.user_id)
+        results.append(
+            AdminFeedbackOut(
+                id=item.id,
+                user_id=item.user_id,
+                user_name=member.full_name if member else (owner.username if owner else ""),
+                user_email=member.email if member else "",
+                category=item.category,
+                subject=item.subject,
+                message=item.message,
+                status=item.status,
+                created_at=_utc(item.created_at) or datetime.now(timezone.utc),
+            )
+        )
+    return results
+
+
+@router.patch("/api/admin/feedback/{feedback_id}", response_model=AdminFeedbackOut)
+def update_feedback_status(
+    feedback_id: int,
+    payload: FeedbackStatusUpdate,
+    db: DbSession,
+    _manager: PgManagers,
+) -> AdminFeedbackOut:
+    _require_table(db, "feedback")
+    item = db.scalar(
+        select(PgFeedback).where(PgFeedback.id == feedback_id).with_for_update()
+    )
+    if item is None:
+        raise HTTPException(status_code=404, detail="This feedback could not be found.")
+    item.status = payload.status
+    db.commit()
+    owner = db.get(PgUser, item.user_id)
+    member = _member_for_user(db, item.user_id)
+    return AdminFeedbackOut(
+        id=item.id,
+        user_id=item.user_id,
+        user_name=member.full_name if member else (owner.username if owner else ""),
+        user_email=member.email if member else "",
+        category=item.category,
+        subject=item.subject,
+        message=item.message,
+        status=item.status,
+        created_at=_utc(item.created_at) or datetime.now(timezone.utc),
+    )
+
+
 @router.post("/api/auth/logout", status_code=204)
 def logout(payload: Annotated[dict, Depends(read_token)], db: DbSession) -> None:
     token_id = payload.get("jti")
@@ -650,11 +1189,11 @@ def list_classes(
     search: str = Query(default="", max_length=100),
     starts_on: date | None = None,
     trainer_id: int | None = Query(default=None, ge=1),
+    branch_id: int | None = Query(default=None, ge=1),
+    class_type: str | None = Query(default=None, max_length=100),
     sort: Literal["asc", "desc"] = "asc",
 ) -> list[GymClassOut]:
-    statement = select(PgClass).options(
-        joinedload(PgClass.trainer_record), selectinload(PgClass.bookings)
-    )
+    statement = select(PgClass)
     cleaned = search.strip()
     if cleaned:
         pattern = f"%{cleaned}%"
@@ -665,8 +1204,15 @@ def list_classes(
         statement = statement.where(func.date(PgClass.starts_at) == starts_on)
     if trainer_id is not None:
         statement = statement.where(PgClass.trainer_id == trainer_id)
+    if branch_id is not None or (class_type and class_type.strip()):
+        _require_table(db, "class_details")
+        statement = statement.join(PgClassDetails, PgClassDetails.class_id == PgClass.id)
+        if branch_id is not None:
+            statement = statement.where(PgClassDetails.branch_id == branch_id)
+        if class_type and class_type.strip():
+            statement = statement.where(func.lower(PgClassDetails.class_type) == class_type.strip().casefold())
     start_order = PgClass.starts_at.desc() if sort == "desc" else PgClass.starts_at.asc()
-    classes = db.scalars(statement.order_by(start_order, PgClass.id)).unique().all()
+    classes = _attach_class_details(db, list(db.scalars(statement.order_by(start_order, PgClass.id)).unique().all()))
     return [_class_out(item) for item in classes]
 
 
@@ -679,13 +1225,13 @@ def search_all(
     pattern = f"%{q.strip()}%"
     class_rows = db.scalars(
         select(PgClass)
-        .options(joinedload(PgClass.trainer_record), selectinload(PgClass.bookings))
+        .options(joinedload(PgClass.trainer_record))
         .outerjoin(PgClass.trainer_record)
         .where(or_(PgClass.title.ilike(pattern), PgTrainer.full_name.ilike(pattern)))
         .order_by(PgClass.starts_at)
         .limit(20)
     ).unique().all()
-    classes = [_class_out(item).model_dump(mode="json") for item in class_rows]
+    classes = [_class_out(item).model_dump(mode="json") for item in _attach_class_details(db, list(class_rows))]
     trainers: list[dict[str, Any]] = []
     members: list[dict[str, Any]] = []
     if _normal_role(user.role) in {"staff", "admin"}:
@@ -708,14 +1254,15 @@ def search_all(
 
 
 def _load_class(db: Session, class_id: int, *, lock: bool = False) -> PgClass | None:
-    statement = select(PgClass).options(
-        joinedload(PgClass.trainer_record), selectinload(PgClass.bookings)
-    ).where(PgClass.id == class_id)
+    statement = select(PgClass).options(joinedload(PgClass.trainer_record)).where(PgClass.id == class_id)
     if lock:
         # The trainer is loaded with an outer join. Restricting the lock to
         # the class row avoids PostgreSQL's FOR UPDATE/nullable-side error.
         statement = statement.with_for_update(of=PgClass)
-    return db.scalar(statement)
+    item = db.scalar(statement)
+    if item is not None:
+        _attach_class_details(db, [item])
+    return item
 
 
 @router.get("/api/classes/{class_id}", response_model=GymClassOut)
@@ -726,8 +1273,20 @@ def get_class_details(class_id: int, db: DbSession) -> GymClassOut:
     return _class_out(item)
 
 
+def _pending_hold_count(db: Session, class_id: int) -> int:
+    if not _table_exists(db, "class_booking_holds"):
+        return 0
+    return int(db.scalar(
+        select(func.count(PgClassBookingHold.id)).where(
+            PgClassBookingHold.class_id == class_id,
+            PgClassBookingHold.status == "pending",
+            PgClassBookingHold.expires_at > datetime.now(timezone.utc),
+        )
+    ) or 0)
+
+
 def _active_booking_count(db: Session, class_id: int) -> int:
-    return int(
+    confirmed = int(
         db.scalar(
             select(func.count(PgBooking.id)).where(
                 PgBooking.gym_class_id == class_id, _active_expression()
@@ -735,14 +1294,286 @@ def _active_booking_count(db: Session, class_id: int) -> int:
         )
         or 0
     )
+    return confirmed + _pending_hold_count(db, class_id)
 
 
-@router.post("/api/classes/{class_id}/book", response_model=BookingOut, status_code=201)
-def book_class(class_id: int, db: DbSession, user: PgCurrentUser) -> BookingOut:
+def _expire_stale_member_holds(db: Session, member_id: int, class_id: int) -> None:
+    if not _table_exists(db, "class_booking_holds"):
+        return
+    now = datetime.now(timezone.utc)
+    payment_ids = list(db.scalars(
+        select(PgClassBookingHold.payment_id).where(
+            PgClassBookingHold.member_id == member_id,
+            PgClassBookingHold.class_id == class_id,
+            PgClassBookingHold.status == "pending",
+            PgClassBookingHold.expires_at <= now,
+        ).order_by(PgClassBookingHold.payment_id)
+    ))
+    if not payment_ids:
+        return
+    # Capacity-changing paths use class -> payment -> hold lock order. Keep it
+    # consistent with webhook/cancel handlers to avoid PostgreSQL deadlocks.
+    locked_payments = {
+        payment.id: payment
+        for payment in db.scalars(
+            select(PgPayment)
+            .where(PgPayment.id.in_(payment_ids))
+            .order_by(PgPayment.id)
+            .with_for_update()
+        ).all()
+    }
+    stale = db.scalars(
+        select(PgClassBookingHold).where(
+            PgClassBookingHold.member_id == member_id,
+            PgClassBookingHold.class_id == class_id,
+            PgClassBookingHold.status == "pending",
+            PgClassBookingHold.expires_at <= now,
+        ).order_by(PgClassBookingHold.id).with_for_update()
+    ).all()
+    for hold in stale:
+        hold.status = "expired"
+        payment = locked_payments.get(hold.payment_id)
+        if payment and _payment_status(payment.status) == "pending":
+            payment.status = "failed"
+
+
+def _release_member_holds(db: Session, member_id: int, class_id: int) -> None:
+    if not _table_exists(db, "class_booking_holds"):
+        return
+    payment_ids = list(db.scalars(
+        select(PgClassBookingHold.payment_id).where(
+            PgClassBookingHold.member_id == member_id,
+            PgClassBookingHold.class_id == class_id,
+            PgClassBookingHold.status == "pending",
+        ).order_by(PgClassBookingHold.payment_id)
+    ))
+    if not payment_ids:
+        return
+    locked_payments = {
+        payment.id: payment
+        for payment in db.scalars(
+            select(PgPayment)
+            .where(PgPayment.id.in_(payment_ids))
+            .order_by(PgPayment.id)
+            .with_for_update()
+        ).all()
+    }
+    holds = db.scalars(
+        select(PgClassBookingHold).where(
+            PgClassBookingHold.member_id == member_id,
+            PgClassBookingHold.class_id == class_id,
+            PgClassBookingHold.status == "pending",
+        ).order_by(PgClassBookingHold.id).with_for_update()
+    ).all()
+    for hold in holds:
+        hold.status = "cancelled"
+        payment = locked_payments.get(hold.payment_id)
+        if payment and _payment_status(payment.status) == "pending":
+            payment.status = "failed"
+
+
+DEMO_PAYMENT_BRANDS = {"Visa", "Visa (Demo)"}
+
+
+def _owned_demo_method(db: Session, member_id: int, method_id: int) -> PgPaymentMethod:
+    _require_table(db, "payment_methods")
+    item = db.scalar(select(PgPaymentMethod).where(
+        PgPaymentMethod.id == method_id,
+        PgPaymentMethod.member_id == member_id,
+        PgPaymentMethod.provider == "demo",
+        PgPaymentMethod.is_active.is_(True),
+    ).with_for_update())
+    if item is None:
+        # Do not reveal whether another member owns this method ID.
+        raise HTTPException(status_code=404, detail="This saved demo payment method could not be found.")
+    if item.brand not in DEMO_PAYMENT_BRANDS:
+        raise HTTPException(status_code=409, detail="This saved payment method is not supported for new payments.")
+    return item
+
+
+def _selected_payment_label(
+    db: Session,
+    member_id: int,
+    selection: DemoPaymentSelection,
+) -> str:
+    if selection.payment_method == "apple_pay":
+        return "Apple Pay"
+    if selection.payment_method_id is not None:
+        _owned_demo_method(db, member_id, selection.payment_method_id)
+        return "Visa"
+    raise HTTPException(status_code=422, detail="Choose a payment method.")
+
+
+def _new_demo_payment(member_id: int, amount: Decimal, method: str, booking_id: int | None = None) -> PgPayment:
+    now = datetime.now(timezone.utc)
+    return PgPayment(
+        member_id=member_id,
+        booking_id=booking_id,
+        amount=amount,
+        currency="KZT",
+        method=method,
+        status="paid",
+        transaction_reference=f"demo-payment-{uuid4().hex}",
+        paid_at=_naive_utc(now),
+        created_at=_naive_utc(now),
+    )
+
+
+@router.post("/api/classes/{class_id}/checkout", response_model=PaymentOutCompat, status_code=201)
+def start_class_booking_checkout(
+    class_id: int, payload: DemoPaymentInput, db: DbSession, user: PgCurrentUser
+) -> PaymentOutCompat:
+    """Simulate a class payment and confirm its booking in one transaction."""
+    _require_tables(db, "payments", "payment_methods")
     member = _member_required(db, user)
     gym_class = _load_class(db, class_id, lock=True)
     if gym_class is None:
         raise HTTPException(status_code=404, detail="This class could not be found.")
+    if gym_class.price is None or gym_class.price <= 0:
+        raise HTTPException(status_code=409, detail="This class does not require individual payment.")
+    method = _selected_payment_label(db, member.id, payload)
+    _expire_stale_member_holds(db, member.id, class_id)
+    # Any older provider checkout for this same member is no longer usable in
+    # the demo system. Fail its pending payment and release only that member's
+    # temporary hold before calculating capacity for the new atomic payment.
+    _release_member_holds(db, member.id, class_id)
+
+    booking = db.scalar(select(PgBooking).where(
+        PgBooking.member_id == member.id,
+        PgBooking.gym_class_id == class_id,
+    ).with_for_update())
+    if booking is not None and booking.is_active:
+        raise HTTPException(status_code=409, detail="You already booked this class.")
+    if _active_booking_count(db, class_id) >= gym_class.capacity:
+        raise HTTPException(status_code=409, detail="This class is full.")
+
+    now = datetime.now(timezone.utc)
+    if booking is None:
+        booking = PgBooking(member_id=member.id, gym_class_id=class_id, status="confirmed")
+        db.add(booking)
+        db.flush()
+    else:
+        booking.status = "confirmed"
+    payment = _new_demo_payment(member.id, gym_class.price, method, booking.id)
+    db.add(payment)
+    _record_booking_event(db, booking, "confirmed")
+    _write_notification(db, user.id, "booking_confirmed", gym_class)
+    _write_notification(db, user.id, "payment_confirmed", gym_class, payment.amount)
+    try:
+        db.commit()
+    except IntegrityError as exc:
+        db.rollback()
+        raise HTTPException(status_code=409, detail="This class is full or already booked.") from exc
+    db.refresh(payment)
+    return _payment_out(payment)
+
+
+@router.post("/api/payments/{payment_id}/cancel", status_code=204)
+def cancel_class_booking_checkout(
+    payment_id: int, db: DbSession, user: PgCurrentUser
+) -> None:
+    _require_table(db, "class_booking_holds")
+    member = _member_required(db, user)
+    payment_probe = db.scalar(select(PgPayment).where(
+        PgPayment.id == payment_id,
+        PgPayment.member_id == member.id,
+    ))
+    if payment_probe is None:
+        raise HTTPException(status_code=404, detail="This checkout could not be found.")
+
+    # Legacy Stripe-era checkouts are made unusable locally. The route never
+    # contacts a provider. Lock the class first where an old capacity hold exists.
+    hold_probe = db.scalar(select(PgClassBookingHold).where(
+        PgClassBookingHold.payment_id == payment_probe.id,
+        PgClassBookingHold.member_id == member.id,
+    )) if _table_exists(db, "class_booking_holds") else None
+    booking_probe = db.get(PgBooking, payment_probe.booking_id) if payment_probe.booking_id else None
+    if hold_probe is not None:
+        db.scalar(select(PgClass).where(PgClass.id == hold_probe.class_id).with_for_update())
+    elif booking_probe is not None:
+        db.scalar(select(PgClass).where(PgClass.id == booking_probe.gym_class_id).with_for_update())
+
+    payment = db.scalar(select(PgPayment).where(
+        PgPayment.id == payment_id,
+        PgPayment.member_id == member.id,
+    ).with_for_update())
+    if payment is None:
+        raise HTTPException(status_code=404, detail="This checkout could not be found.")
+    if _payment_status(payment.status) in {"paid", "refunded"}:
+        raise HTTPException(status_code=409, detail="This payment is already complete and cannot be cancelled as a checkout.")
+
+    if payment.booking_id is not None:
+        booking = db.get(PgBooking, payment.booking_id, with_for_update=True)
+        if booking is None or booking.member_id != member.id:
+            raise HTTPException(status_code=404, detail="This checkout could not be found.")
+        if _payment_status(payment.status) == "pending":
+            payment.status = "failed"
+            db.commit()
+        return
+
+    hold = db.scalar(select(PgClassBookingHold).where(
+        PgClassBookingHold.payment_id == payment.id,
+        PgClassBookingHold.member_id == member.id,
+    ).with_for_update()) if _table_exists(db, "class_booking_holds") else None
+    if hold is not None:
+        if hold.status == "pending":
+            hold.status = "cancelled"
+            if _payment_status(payment.status) == "pending":
+                payment.status = "failed"
+            db.commit()
+        return
+
+    membership = db.scalar(select(PgMembership).where(
+        PgMembership.payment_id == payment.id,
+        PgMembership.member_id == member.id,
+    ).with_for_update()) if _table_exists(db, "memberships") else None
+    if membership is not None:
+        if membership.status == "pending":
+            membership.status = "cancelled"
+            if _payment_status(payment.status) == "pending":
+                payment.status = "failed"
+            db.commit()
+        return
+    raise HTTPException(status_code=404, detail="This checkout could not be found.")
+
+
+@router.post("/api/classes/{class_id}/book", response_model=BookingOut, status_code=201)
+def book_class(
+    class_id: int,
+    db: DbSession,
+    user: PgCurrentUser,
+    payload: BookingRequest = Body(default=BookingRequest()),
+) -> BookingOut:
+    member = _member_required(db, user)
+    gym_class = _load_class(db, class_id, lock=True)
+    if gym_class is None:
+        raise HTTPException(status_code=404, detail="This class could not be found.")
+
+    membership: PgMembership | None = None
+    if payload.membership_id is not None:
+        _require_tables(db, "memberships", "membership_plans", "class_details", "membership_booking_usage")
+        membership = db.scalar(
+            select(PgMembership).where(
+                PgMembership.id == payload.membership_id,
+                PgMembership.member_id == member.id,
+            ).with_for_update()
+        )
+        if membership is None:
+            raise HTTPException(status_code=404, detail="This membership could not be found.")
+        if membership.status != "active" or membership.start_date is None or membership.end_date is None or not (membership.start_date <= date.today() <= membership.end_date):
+            raise HTTPException(status_code=409, detail="An active, unexpired membership is required.")
+        class_details = _class_metadata(db, class_id)
+        if class_details is None:
+            raise HTTPException(status_code=409, detail="Class branch or membership plan information is unavailable.")
+        if membership.access_scope == "single_branch" and membership.branch_id != class_details.branch_id:
+            raise HTTPException(status_code=403, detail="This membership does not include the class branch.")
+        # If this member has an open individual checkout for the same class,
+        # release its hold. A later successful provider event will be refunded.
+        _release_member_holds(db, member.id, class_id)
+    elif gym_class.price is not None and gym_class.price > 0:
+        raise HTTPException(status_code=409, detail="Use secure checkout before booking this paid class.")
+
+    _expire_stale_member_holds(db, member.id, class_id)
 
     active = db.scalar(
         select(PgBooking)
@@ -778,6 +1609,23 @@ def book_class(class_id: int, db: DbSession, user: PgCurrentUser) -> BookingOut:
     else:
         prior.status = "confirmed"
         booking = prior
+    if membership is not None:
+        try:
+            db.flush()
+        except IntegrityError as exc:
+            db.rollback()
+            raise HTTPException(status_code=409, detail="You already booked this class.") from exc
+        usage = db.get(PgMembershipBookingUsage, booking.id)
+        if usage is None:
+            db.add(PgMembershipBookingUsage(booking_id=booking.id, membership_id=membership.id))
+        else:
+            usage.membership_id = membership.id
+    try:
+        db.flush()
+    except IntegrityError as exc:
+        db.rollback()
+        raise HTTPException(status_code=409, detail="You already booked this class.") from exc
+    _record_booking_event(db, booking, "confirmed")
     _write_notification(db, user.id, "booking_confirmed", gym_class)
     try:
         db.commit()
@@ -793,10 +1641,20 @@ def _refund_booking_payments(db: Session, booking_id: int) -> None:
     rows = db.scalars(
         select(PgPayment).where(PgPayment.booking_id == booking_id).with_for_update()
     ).all()
-    for payment in rows:
-        if payment.status.strip().casefold() in PAID_VALUES:
-            payment.status = "refunded"
-            # Keep payment_date as the original payment date; no refund timestamp exists.
+    paid_rows = [payment for payment in rows if payment.status.strip().casefold() in PAID_VALUES]
+    if len(paid_rows) > 1:
+        raise HTTPException(status_code=409, detail="This booking has multiple successful payments and needs support review before cancellation.")
+    for payment in paid_rows:
+        # This is a classroom demo ledger only. No external processor is called
+        # and no money moves; keep the local payment and booking state aligned.
+        payment.status = "refunded"
+        _write_notification(
+            db,
+            payment.member.user_id,
+            "payment_refunded",
+            payment.booking.gym_class if payment.booking else None,
+            payment.amount,
+        )
 
 
 @router.delete("/api/classes/{class_id}/booking", status_code=204)
@@ -820,6 +1678,7 @@ def cancel_booking(class_id: int, db: DbSession, user: PgCurrentUser) -> None:
         raise HTTPException(status_code=404, detail="There is no active booking to cancel.")
     booking.status = "cancelled"
     _refund_booking_payments(db, booking.id)
+    _record_booking_event(db, booking, "cancelled")
     _write_notification(db, user.id, "booking_cancelled", gym_class)
     db.commit()
 
@@ -831,12 +1690,760 @@ def my_bookings(db: DbSession, user: PgCurrentUser) -> list[BookingOut]:
         select(PgBooking)
         .options(
             joinedload(PgBooking.gym_class).joinedload(PgClass.trainer_record),
-            joinedload(PgBooking.gym_class).selectinload(PgClass.bookings),
         )
         .where(PgBooking.member_id == member.id, _active_expression())
         .order_by(PgBooking.id.desc())
     ).unique().all()
+    classes_by_id = {item.gym_class.id: item.gym_class for item in rows}
+    _attach_class_details(db, list(classes_by_id.values()))
     return [_booking_out(item) for item in rows]
+
+
+def _checkin_window(gym_class: PgClass, now: datetime) -> tuple[datetime, datetime, bool]:
+    starts_at = _utc(gym_class.starts_at)
+    if starts_at is None:
+        raise HTTPException(status_code=409, detail="This class has no valid start time.")
+    opens_at = starts_at - timedelta(minutes=15)
+    expires_at = starts_at + timedelta(minutes=15)
+    return starts_at, expires_at, opens_at <= now <= expires_at
+
+
+def _trainer_owned_class(db: Session, class_id: int, user: PgUser, *, lock: bool = False) -> PgClass:
+    role = _normal_role(user.role)
+    if role not in {"trainer", "staff", "admin"}:
+        raise HTTPException(status_code=403, detail="Your account cannot manage class attendance.")
+    if role == "trainer" and user.trainer_id is None:
+        raise HTTPException(status_code=403, detail="This Trainer account is not linked to a trainer record.")
+    statement = select(PgClass).where(PgClass.id == class_id)
+    if role == "trainer":
+        statement = statement.where(PgClass.trainer_id == user.trainer_id)
+    if lock:
+        statement = statement.with_for_update()
+    item = db.scalar(statement)
+    if item is None:
+        # Do not disclose a class assigned to a different trainer.
+        raise HTTPException(status_code=404, detail="This class could not be found.")
+    return item
+
+
+def _attendance_state(attendance: PgClassAttendance | None, gym_class: PgClass, now: datetime) -> str:
+    if attendance is not None and attendance.status == "attended":
+        return "attended"
+    ends_at = _utc(gym_class.ends_at)
+    if ends_at is not None and ends_at <= now:
+        return "no_show"
+    return "not_checked_in"
+
+
+@router.get("/api/trainer/dashboard", response_model=TrainerDashboardOut)
+def trainer_dashboard(
+    db: DbSession,
+    user: Annotated[PgUser, Depends(require_pg_roles("trainer", "staff", "admin"))],
+) -> TrainerDashboardOut:
+    _require_tables(db, "class_checkin_codes", "class_attendance", "class_details", "branches")
+    now = datetime.now(timezone.utc)
+    statement = select(PgClass)
+    if _normal_role(user.role) == "trainer":
+        if user.trainer_id is None:
+            raise HTTPException(status_code=403, detail="This Trainer account is not linked to a trainer record.")
+        statement = statement.where(PgClass.trainer_id == user.trainer_id)
+    classes = db.scalars(statement.order_by(PgClass.starts_at.asc(), PgClass.id.asc())).unique().all()
+    _attach_class_details(db, classes)
+    class_ids = [gym_class.id for gym_class in classes]
+    active_bookings = db.scalars(
+        select(PgBooking)
+        .options(joinedload(PgBooking.member))
+        .where(PgBooking.gym_class_id.in_(class_ids), _active_expression())
+        .order_by(PgBooking.gym_class_id.asc(), PgBooking.id.asc())
+    ).unique().all() if class_ids else []
+    bookings_by_class: dict[int, list[PgBooking]] = {}
+    booking_ids: list[int] = []
+    for booking in active_bookings:
+        bookings_by_class.setdefault(booking.gym_class_id, []).append(booking)
+        booking_ids.append(booking.id)
+    attendance_by_booking = {
+        item.booking_id: item
+        for item in db.scalars(
+            select(PgClassAttendance).where(PgClassAttendance.booking_id.in_(booking_ids))
+        ).all()
+    } if booking_ids else {}
+    upcoming: list[TrainerClassSessionOut] = []
+    past: list[TrainerClassSessionOut] = []
+    role = _normal_role(user.role)
+    for gym_class in classes:
+        start_at = _utc(gym_class.starts_at)
+        if start_at is None:
+            continue
+        bookings = bookings_by_class.get(gym_class.id, [])
+        participant_rows = [
+            AttendanceParticipantOut(
+                booking_id=booking.id,
+                member_name=booking.member.full_name,
+                status=_attendance_state(attendance_by_booking.get(booking.id), gym_class, now),
+                checked_in_at=_utc(attendance_by_booking[booking.id].checked_in_at)
+                if booking.id in attendance_by_booking else None,
+            )
+            for booking in bookings
+        ]
+        _, _, in_window = _checkin_window(gym_class, now)
+        details = getattr(gym_class, "_expansion_details", None)
+        branch = getattr(gym_class, "_expansion_branch", None)
+        booked_count = len(bookings)
+        capacity_in_use = int(getattr(gym_class, "_active_booking_count", booked_count)) + int(
+            getattr(gym_class, "pending_hold_count", 0)
+        )
+        session = TrainerClassSessionOut(
+            class_id=gym_class.id,
+            class_name=gym_class.title,
+            starts_at=start_at,
+            ends_at=_utc(gym_class.ends_at),
+            branch_id=details.branch_id if details else None,
+            branch_name=branch.name if branch else None,
+            capacity=gym_class.capacity,
+            booked_count=booked_count,
+            available_seats=max(0, gym_class.capacity - capacity_in_use),
+            attended_count=sum(row.status == "attended" for row in participant_rows),
+            can_view_check_in_code=in_window and role in {"trainer", "staff", "admin"},
+            participants=participant_rows,
+        )
+        (upcoming if start_at >= now else past).append(session)
+    past.sort(key=lambda row: row.starts_at, reverse=True)
+    return TrainerDashboardOut(upcoming_classes=upcoming, past_classes=past)
+
+
+@router.post("/api/trainer/classes/{class_id}/check-in-code", response_model=TrainerCheckInCodeOut)
+def trainer_checkin_code(
+    class_id: int,
+    db: DbSession,
+    user: Annotated[PgUser, Depends(require_pg_roles("trainer", "staff", "admin"))],
+) -> TrainerCheckInCodeOut:
+    _require_tables(db, "class_checkin_codes")
+    gym_class = _trainer_owned_class(db, class_id, user, lock=True)
+    now = datetime.now(timezone.utc)
+    starts_at, expires_at, in_window = _checkin_window(gym_class, now)
+    if not in_window:
+        raise HTTPException(status_code=409, detail="The check-in code is available from 15 minutes before until 15 minutes after class start.")
+    code_row = db.get(PgClassCheckinCode, class_id, with_for_update=True)
+    if code_row is None:
+        code_row = PgClassCheckinCode(
+            class_id=class_id,
+            code=f"{secrets.randbelow(1_000_000):06d}",
+            generated_by_user_id=user.id,
+            generated_at=now,
+        )
+        db.add(code_row)
+        db.commit()
+        db.refresh(code_row)
+    return TrainerCheckInCodeOut(
+        class_id=class_id,
+        code=code_row.code,
+        starts_at=starts_at,
+        expires_at=expires_at,
+    )
+
+
+@router.get("/api/me/attendance", response_model=list[MemberAttendanceOut])
+def my_attendance(
+    db: DbSession,
+    user: Annotated[PgUser, Depends(require_pg_roles("member"))],
+) -> list[MemberAttendanceOut]:
+    _require_tables(db, "class_attendance", "class_details", "branches")
+    member = _member_required(db, user)
+    now = datetime.now(timezone.utc)
+    rows = db.scalars(
+        select(PgBooking)
+        .join(PgClass, PgClass.id == PgBooking.gym_class_id)
+        .outerjoin(PgClassAttendance, PgClassAttendance.booking_id == PgBooking.id)
+        .options(joinedload(PgBooking.gym_class).joinedload(PgClass.trainer_record))
+        .where(
+            PgBooking.member_id == member.id,
+            or_(_active_expression(), PgClassAttendance.status == "attended"),
+        )
+        .order_by(PgClass.starts_at.desc(), PgBooking.id.desc())
+        .limit(500)
+    ).unique().all()
+    classes = [row.gym_class for row in rows]
+    _attach_class_details(db, classes)
+    output: list[MemberAttendanceOut] = []
+    for booking in rows:
+        gym_class = booking.gym_class
+        attendance = db.get(PgClassAttendance, booking.id)
+        starts_at = _utc(gym_class.starts_at)
+        if starts_at is None:
+            continue
+        state = _attendance_state(attendance, gym_class, now)
+        _, _, in_window = _checkin_window(gym_class, now)
+        code_exists = db.get(PgClassCheckinCode, gym_class.id) is not None
+        locked = bool(attendance and attendance.failed_attempts >= 5)
+        details = getattr(gym_class, "_expansion_details", None)
+        branch = getattr(gym_class, "_expansion_branch", None)
+        output.append(MemberAttendanceOut(
+            booking_id=booking.id,
+            class_id=gym_class.id,
+            class_name=gym_class.title,
+            starts_at=starts_at,
+            ends_at=_utc(gym_class.ends_at),
+            branch_name=branch.name if branch else None,
+            status=state,
+            checked_in_at=_utc(attendance.checked_in_at) if attendance else None,
+            can_check_in=(
+                booking.is_active and in_window and code_exists and state == "not_checked_in" and not locked
+            ),
+        ))
+    return output
+
+
+@router.post("/api/me/bookings/{booking_id}/check-in", response_model=AttendanceCheckInOut)
+def member_checkin(
+    booking_id: int,
+    payload: AttendanceCheckInInput,
+    db: DbSession,
+    user: Annotated[PgUser, Depends(require_pg_roles("member"))],
+) -> AttendanceCheckInOut:
+    _require_tables(db, "class_checkin_codes", "class_attendance")
+    member = _member_required(db, user)
+    booking = db.scalar(
+        select(PgBooking)
+        .where(PgBooking.id == booking_id, PgBooking.member_id == member.id)
+        .with_for_update()
+    )
+    if booking is None:
+        raise HTTPException(status_code=404, detail="This confirmed class booking could not be found.")
+    if not booking.is_active:
+        raise HTTPException(status_code=409, detail="Only a confirmed booking can be checked in.")
+    gym_class = db.scalar(select(PgClass).where(PgClass.id == booking.gym_class_id).with_for_update())
+    if gym_class is None:
+        raise HTTPException(status_code=404, detail="This class could not be found.")
+    now = datetime.now(timezone.utc)
+    starts_at, expires_at, in_window = _checkin_window(gym_class, now)
+    if not in_window:
+        raise HTTPException(status_code=409, detail="Check-in is available from 15 minutes before until 15 minutes after class start.")
+    code_row = db.get(PgClassCheckinCode, gym_class.id, with_for_update=True)
+    if code_row is None:
+        raise HTTPException(status_code=409, detail="The Trainer has not made the check-in code available yet.")
+    attendance = db.get(PgClassAttendance, booking.id, with_for_update=True)
+    if attendance is not None and attendance.status == "attended":
+        raise HTTPException(status_code=409, detail="This booking has already been checked in.")
+    if attendance is None:
+        attendance = PgClassAttendance(booking_id=booking.id, status="not_checked_in", failed_attempts=0)
+        db.add(attendance)
+        db.flush()
+    if attendance.failed_attempts >= 5 or (attendance.locked_until and attendance.locked_until >= now):
+        raise HTTPException(status_code=429, detail="Too many incorrect codes. Check-in is locked for this class.")
+    if not hmac.compare_digest(code_row.code, payload.code):
+        attendance.failed_attempts += 1
+        if attendance.failed_attempts >= 5:
+            attendance.locked_until = expires_at
+        attendance.updated_at = now
+        attempts_exceeded = attendance.failed_attempts >= 5
+        db.commit()  # Persist failed attempts before returning the error.
+        raise HTTPException(
+            status_code=429 if attempts_exceeded else 422,
+            detail="Too many incorrect codes. Check-in is locked for this class." if attempts_exceeded else "The check-in code is incorrect.",
+        )
+    attendance.status = "attended"
+    attendance.checked_in_at = now
+    attendance.updated_at = now
+    attendance.locked_until = None
+    db.commit()
+    return AttendanceCheckInOut(booking_id=booking.id, status="attended", checked_in_at=now)
+
+
+@router.get("/api/me/bookings/history", response_model=list[BookingHistoryEventOut])
+def my_booking_history(db: DbSession, user: PgCurrentUser) -> list[BookingHistoryEventOut]:
+    """Return this member's state-change history, with a safe old-schema fallback."""
+    member = _member_required(db, user)
+    result: list[BookingHistoryEventOut] = []
+    known_booking_ids: set[int] = set()
+    events: list[PgBookingEvent] = []
+    if _table_exists(db, "booking_events"):
+        events = db.scalars(
+            select(PgBookingEvent)
+            .options(joinedload(PgBookingEvent.gym_class).joinedload(PgClass.trainer_record))
+            .where(PgBookingEvent.member_id == member.id)
+            .order_by(PgBookingEvent.occurred_at.desc().nullslast(), PgBookingEvent.id.desc())
+            .limit(500)
+        ).unique().all()
+        known_booking_ids.update(event.booking_id for event in events)
+
+    # Rows created before the additive history table migration (or on the
+    # current schema without it) remain visible as a single current-state item.
+    old_rows = db.scalars(
+        select(PgBooking)
+        .options(joinedload(PgBooking.gym_class).joinedload(PgClass.trainer_record))
+        .where(PgBooking.member_id == member.id)
+        .order_by(PgBooking.id.desc())
+    ).unique().all()
+    classes_by_id = {event.gym_class.id: event.gym_class for event in events}
+    classes_by_id.update({item.gym_class.id: item.gym_class for item in old_rows})
+    _attach_class_details(db, list(classes_by_id.values()))
+    for event in events:
+        result.append(BookingHistoryEventOut(
+            id=event.id,
+            booking_id=event.booking_id,
+            status=_booking_status(event.status),
+            created_at=_utc(event.occurred_at),
+            gym_class=_class_out(event.gym_class),
+        ))
+    for item in old_rows:
+        if item.id in known_booking_ids:
+            continue
+        result.append(BookingHistoryEventOut(
+            id=-item.id,
+            booking_id=item.id,
+            status=_booking_status(item.status),
+            created_at=None,
+            gym_class=_class_out(item.gym_class),
+        ))
+    return result
+
+
+def _guest_pass_out(item: PgGuestPass, *, code: str | None = None) -> GuestPassOut:
+    now = datetime.now(timezone.utc)
+    status_value = "redeemed" if item.redeemed_at is not None else (
+        "expired" if (_utc(item.expires_at) or now) <= now else "active"
+    )
+    return GuestPassOut(
+        id=item.id,
+        status=status_value,
+        created_at=_utc(item.created_at) or now,
+        expires_at=_utc(item.expires_at) or now,
+        redeemed_at=_utc(item.redeemed_at),
+        code=code,
+    )
+
+
+@router.get("/api/me/guest-passes", response_model=list[GuestPassOut])
+def my_guest_passes(db: DbSession, user: PgCurrentUser) -> list[GuestPassOut]:
+    _require_table(db, "guest_passes")
+    member = _member_required(db, user)
+    passes = db.scalars(
+        select(PgGuestPass)
+        .where(PgGuestPass.member_id == member.id)
+        .order_by(PgGuestPass.created_at.desc(), PgGuestPass.id.desc())
+        .limit(100)
+    ).all()
+    return [_guest_pass_out(item) for item in passes]
+
+
+@router.post("/api/me/guest-passes", response_model=GuestPassOut, status_code=201)
+def create_guest_pass(db: DbSession, user: PgCurrentUser) -> GuestPassOut:
+    _require_table(db, "guest_passes")
+    member = _member_required(db, user)
+    # Serialize pass issuance per member to make the active-pass limit reliable.
+    db.scalar(select(PgMember).where(PgMember.id == member.id).with_for_update())
+    now = datetime.now(timezone.utc)
+    active_count = db.scalar(
+        select(func.count(PgGuestPass.id)).where(
+            PgGuestPass.member_id == member.id,
+            PgGuestPass.redeemed_at.is_(None),
+            PgGuestPass.expires_at > now,
+        )
+    ) or 0
+    if active_count >= 3:
+        raise HTTPException(status_code=409, detail="You already have the maximum number of active guest passes.")
+    code = secrets.token_urlsafe(12)
+    item = PgGuestPass(
+        member_id=member.id,
+        code_hash=hashlib.sha256(code.encode("utf-8")).hexdigest(),
+        expires_at=now + timedelta(hours=24),
+        created_at=now,
+    )
+    db.add(item)
+    db.commit()
+    db.refresh(item)
+    # The clear-text code is returned once and is never stored in the database.
+    return _guest_pass_out(item, code=code)
+
+
+@router.post("/api/guest-passes/redeem", response_model=GuestPassRedeemOut)
+def redeem_guest_pass(
+    payload: GuestPassRedeemInput,
+    db: DbSession,
+    _manager: PgManagers,
+) -> GuestPassRedeemOut:
+    _require_table(db, "guest_passes")
+    digest = hashlib.sha256(payload.code.encode("utf-8")).hexdigest()
+    item = db.scalar(
+        select(PgGuestPass).where(PgGuestPass.code_hash == digest).with_for_update()
+    )
+    if item is None:
+        raise HTTPException(status_code=404, detail="This guest pass is invalid.")
+    now = datetime.now(timezone.utc)
+    if item.redeemed_at is not None:
+        raise HTTPException(status_code=409, detail="This guest pass has already been used.")
+    if (_utc(item.expires_at) or now) <= now:
+        raise HTTPException(status_code=409, detail="This guest pass has expired.")
+    item.redeemed_at = now
+    # Associate the redemption with the staff/admin account, while the member
+    # who issued the pass remains separately identified by member_id.
+    item.redeemed_by_user_id = _manager.id
+    db.commit()
+    return GuestPassRedeemOut(status="redeemed", redeemed_at=now)
+
+
+def _class_review_out(item: PgClassReview) -> ClassReviewOut:
+    return ClassReviewOut(
+        id=item.id,
+        class_id=item.class_id,
+        # Reviews are public, but member names/emails are private profile data.
+        member_name=None,
+        rating=item.rating,
+        comment=item.comment or "",
+        created_at=_utc(item.created_at) or datetime.now(timezone.utc),
+        updated_at=_utc(item.updated_at) or datetime.now(timezone.utc),
+    )
+
+
+@router.get("/api/classes/{class_id}/reviews", response_model=list[ClassReviewOut])
+def class_reviews(class_id: int, db: DbSession) -> list[ClassReviewOut]:
+    _require_table(db, "class_reviews")
+    if db.get(PgClass, class_id) is None:
+        raise HTTPException(status_code=404, detail="This class could not be found.")
+    items = db.scalars(
+        select(PgClassReview)
+        .where(PgClassReview.class_id == class_id)
+        .order_by(PgClassReview.created_at.desc(), PgClassReview.id.desc())
+        .limit(100)
+    ).all()
+    return [_class_review_out(item) for item in items]
+
+
+@router.get("/api/me/reviewable-classes", response_model=list[ReviewableClassOut])
+def reviewable_classes(db: DbSession, user: PgCurrentUser) -> list[ReviewableClassOut]:
+    _require_table(db, "class_reviews")
+    member = _member_required(db, user)
+    now = datetime.now(timezone.utc)
+    rows = db.scalars(
+        select(PgBooking)
+        .join(PgClass, PgClass.id == PgBooking.gym_class_id)
+        .options(
+            joinedload(PgBooking.gym_class).joinedload(PgClass.trainer_record),
+        )
+        .where(
+            PgBooking.member_id == member.id,
+            _active_expression(),
+            # Do not offer a review until the class has definitely finished.
+            # Some legacy rows have no end_time; their completion cannot be
+            # established safely, so they remain non-reviewable.
+            PgClass.ends_at.is_not(None),
+            PgClass.ends_at < _naive_utc(now),
+        )
+        .order_by(PgClass.starts_at.desc(), PgBooking.id.desc())
+        .limit(100)
+    ).unique().all()
+    classes_by_id = {item.gym_class.id: item.gym_class for item in rows}
+    _attach_class_details(db, list(classes_by_id.values()))
+    booking_ids = [item.id for item in rows]
+    reviews = db.scalars(
+        select(PgClassReview).where(PgClassReview.booking_id.in_(booking_ids))
+    ).all() if booking_ids else []
+    review_by_booking = {item.booking_id: item for item in reviews}
+    return [
+        ReviewableClassOut(
+            booking_id=item.id,
+            gym_class=_class_out(item.gym_class),
+            review=_class_review_out(review_by_booking[item.id]) if item.id in review_by_booking else None,
+        )
+        for item in rows
+    ]
+
+
+@router.put("/api/me/bookings/{booking_id}/review", response_model=ClassReviewOut)
+def save_class_review(
+    booking_id: int,
+    payload: ClassReviewCreate,
+    db: DbSession,
+    user: PgCurrentUser,
+) -> ClassReviewOut:
+    _require_table(db, "class_reviews")
+    member = _member_required(db, user)
+    booking = db.scalar(
+        select(PgBooking).where(PgBooking.id == booking_id).with_for_update()
+    )
+    if booking is None or booking.member_id != member.id:
+        raise HTTPException(status_code=404, detail="This completed booking could not be found.")
+    if not booking.is_active:
+        raise HTTPException(status_code=409, detail="Only a confirmed booking can be reviewed.")
+    gym_class = db.get(PgClass, booking.gym_class_id)
+    now = datetime.now(timezone.utc)
+    if (
+        gym_class is None
+        or gym_class.ends_at is None
+        or gym_class.ends_at >= _naive_utc(now)
+    ):
+        raise HTTPException(status_code=409, detail="A class can be reviewed after it has finished.")
+    item = db.scalar(
+        select(PgClassReview).where(PgClassReview.booking_id == booking.id).with_for_update()
+    )
+    if item is None:
+        item = PgClassReview(
+            booking_id=booking.id,
+            member_id=member.id,
+            class_id=gym_class.id,
+            rating=payload.rating,
+            comment=payload.comment,
+            created_at=now,
+            updated_at=now,
+        )
+        db.add(item)
+    else:
+        if item.member_id != member.id:
+            raise HTTPException(status_code=403, detail="You cannot edit another member's review.")
+        item.rating = payload.rating
+        item.comment = payload.comment
+        item.updated_at = now
+    db.commit()
+    db.refresh(item)
+    return _class_review_out(item)
+
+
+@router.get("/api/branches", response_model=list[BranchOut])
+def list_active_branches(db: DbSession) -> list[BranchOut]:
+    _require_table(db, "branches")
+    items = db.scalars(
+        select(PgBranch).where(PgBranch.is_active.is_(True)).order_by(PgBranch.name, PgBranch.id)
+    ).all()
+    return [_branch_out(item) for item in items]
+
+
+@router.get("/api/manage/branches", response_model=list[BranchOut])
+def list_managed_branches(db: DbSession, _manager: PgManagers) -> list[BranchOut]:
+    _require_table(db, "branches")
+    return [_branch_out(item) for item in db.scalars(select(PgBranch).order_by(PgBranch.name, PgBranch.id)).all()]
+
+
+@router.post("/api/branches", response_model=BranchOut, status_code=201)
+def create_branch(payload: BranchCreate, db: DbSession, _manager: PgManagers) -> BranchOut:
+    _require_table(db, "branches")
+    values = payload.model_dump()
+    values["name"] = values.pop("branch_name")
+    item = PgBranch(**values)
+    db.add(item)
+    try:
+        db.commit()
+    except IntegrityError as exc:
+        db.rollback()
+        raise HTTPException(status_code=409, detail="A branch with this name already exists.") from exc
+    db.refresh(item)
+    return _branch_out(item)
+
+
+@router.patch("/api/branches/{branch_id}", response_model=BranchOut)
+def update_branch(branch_id: int, payload: BranchUpdate, db: DbSession, _manager: PgManagers) -> BranchOut:
+    _require_table(db, "branches")
+    item = db.get(PgBranch, branch_id, with_for_update=True)
+    if item is None:
+        raise HTTPException(status_code=404, detail="This branch could not be found.")
+    for key, value in payload.model_dump(exclude_unset=True).items():
+        setattr(item, "name" if key == "branch_name" else key, value)
+    try:
+        db.commit()
+    except IntegrityError as exc:
+        db.rollback()
+        raise HTTPException(status_code=409, detail="A branch with this name already exists.") from exc
+    db.refresh(item)
+    return _branch_out(item)
+
+
+@router.patch("/api/trainers/{trainer_id}/branches", response_model=list[BranchOut])
+def assign_trainer_branches(
+    trainer_id: int, payload: TrainerBranchUpdate, db: DbSession, _manager: PgManagers
+) -> list[BranchOut]:
+    _require_tables(db, "trainer_branches", "branches", "class_details")
+    if db.get(PgTrainer, trainer_id) is None:
+        raise HTTPException(status_code=404, detail="This trainer could not be found.")
+    branches = db.scalars(
+        select(PgBranch).where(PgBranch.id.in_(payload.branch_ids), PgBranch.is_active.is_(True))
+    ).all() if payload.branch_ids else []
+    if len(branches) != len(payload.branch_ids):
+        raise HTTPException(status_code=422, detail="Choose active branches that exist.")
+    class_branch_ids = set(db.scalars(
+        select(PgClassDetails.branch_id)
+        .join(PgClass, PgClass.id == PgClassDetails.class_id)
+        .where(PgClass.trainer_id == trainer_id)
+    ).all())
+    if not class_branch_ids.issubset(set(payload.branch_ids)):
+        raise HTTPException(
+            status_code=409,
+            detail="A trainer must remain assigned to every branch where they teach a class.",
+        )
+    db.execute(delete(PgTrainerBranch).where(PgTrainerBranch.trainer_id == trainer_id))
+    db.add_all(PgTrainerBranch(trainer_id=trainer_id, branch_id=item.id) for item in branches)
+    db.commit()
+    return [_branch_out(item) for item in branches]
+
+
+@router.get("/api/trainers/{trainer_id}/branches", response_model=list[BranchOut])
+def get_trainer_branches(trainer_id: int, db: DbSession) -> list[BranchOut]:
+    _require_tables(db, "trainer_branches", "branches")
+    if db.get(PgTrainer, trainer_id) is None:
+        raise HTTPException(status_code=404, detail="This trainer could not be found.")
+    rows = db.scalars(
+        select(PgBranch).join(PgTrainerBranch, PgTrainerBranch.branch_id == PgBranch.id)
+        .where(PgTrainerBranch.trainer_id == trainer_id).order_by(PgBranch.name)
+    ).all()
+    return [_branch_out(item) for item in rows]
+
+
+@router.get("/api/membership-plans", response_model=list[MembershipPlanOut])
+def list_membership_plans(db: DbSession) -> list[MembershipPlanOut]:
+    _require_table(db, "membership_plans")
+    rows = db.scalars(
+        select(PgMembershipPlan).where(PgMembershipPlan.is_active.is_(True)).order_by(PgMembershipPlan.price, PgMembershipPlan.name)
+    ).all()
+    return [MembershipPlanOut(
+        id=item.id, plan_name=item.name, description=item.description, price=item.price,
+        duration_months=item.duration_months, access_scope=item.access_scope,
+        is_active=item.is_active, created_at=_utc(item.created_at),
+    ) for item in rows]
+
+
+@router.get("/api/manage/membership-plans", response_model=list[MembershipPlanOut])
+def list_managed_membership_plans(db: DbSession, _manager: PgManagers) -> list[MembershipPlanOut]:
+    _require_table(db, "membership_plans")
+    rows = db.scalars(select(PgMembershipPlan).order_by(PgMembershipPlan.name)).all()
+    return [MembershipPlanOut(
+        id=item.id, plan_name=item.name, description=item.description, price=item.price,
+        duration_months=item.duration_months, access_scope=item.access_scope,
+        is_active=item.is_active, created_at=_utc(item.created_at),
+    ) for item in rows]
+
+
+@router.post("/api/membership-plans", response_model=MembershipPlanOut, status_code=201)
+def create_membership_plan(payload: MembershipPlanCreate, db: DbSession, _manager: PgManagers) -> MembershipPlanOut:
+    _require_table(db, "membership_plans")
+    if payload.access_scope == "single_branch" and not db.scalar(select(PgBranch.id).where(PgBranch.is_active.is_(True)).limit(1)):
+        raise HTTPException(status_code=409, detail="Create an active branch before adding a single-branch plan.")
+    item = PgMembershipPlan(
+        name=payload.plan_name.strip(), description=payload.description,
+        price=payload.price, duration_months=payload.duration_months,
+        access_scope=payload.access_scope, is_active=payload.is_active,
+    )
+    db.add(item)
+    try:
+        db.commit()
+    except IntegrityError as exc:
+        db.rollback()
+        raise HTTPException(status_code=409, detail="A plan with this name already exists.") from exc
+    db.refresh(item)
+    return MembershipPlanOut(
+        id=item.id, plan_name=item.name, description=item.description, price=item.price,
+        duration_months=item.duration_months, access_scope=item.access_scope,
+        is_active=item.is_active, created_at=_utc(item.created_at),
+    )
+
+
+@router.patch("/api/membership-plans/{plan_id}", response_model=MembershipPlanOut)
+def update_membership_plan(
+    plan_id: int, payload: MembershipPlanUpdate, db: DbSession, _manager: PgManagers
+) -> MembershipPlanOut:
+    _require_table(db, "membership_plans")
+    item = db.get(PgMembershipPlan, plan_id, with_for_update=True)
+    if item is None:
+        raise HTTPException(status_code=404, detail="This membership plan could not be found.")
+    for key, value in payload.model_dump(exclude_unset=True).items():
+        setattr(item, "name" if key == "plan_name" else key, value.strip() if key == "plan_name" and value else value)
+    try:
+        db.commit()
+    except IntegrityError as exc:
+        db.rollback()
+        raise HTTPException(status_code=409, detail="A plan with this name already exists.") from exc
+    db.refresh(item)
+    return MembershipPlanOut(
+        id=item.id, plan_name=item.name, description=item.description, price=item.price,
+        duration_months=item.duration_months, access_scope=item.access_scope,
+        is_active=item.is_active, created_at=_utc(item.created_at),
+    )
+
+
+@router.get("/api/me/memberships", response_model=list[MembershipOut])
+def my_memberships(db: DbSession, user: PgCurrentUser) -> list[MembershipOut]:
+    _require_tables(db, "memberships", "membership_plans")
+    member = _member_required(db, user)
+    rows = db.scalars(
+        select(PgMembership).where(PgMembership.member_id == member.id)
+        .order_by(PgMembership.created_at.desc(), PgMembership.id.desc())
+    ).all()
+    return [_membership_out(db, item) for item in rows]
+
+
+@router.get("/api/admin/memberships", response_model=list[MembershipOut])
+def all_memberships(db: DbSession, _manager: PgManagers) -> list[MembershipOut]:
+    _require_tables(db, "memberships", "membership_plans")
+    rows = db.scalars(select(PgMembership).order_by(PgMembership.created_at.desc()).limit(500)).all()
+    return [_membership_out(db, item) for item in rows]
+
+
+@router.post("/api/membership-plans/{plan_id}/checkout", response_model=MembershipCheckoutOut, status_code=201)
+def start_membership_checkout(
+    plan_id: int, payload: MembershipCheckoutInput, db: DbSession, user: PgCurrentUser
+) -> MembershipCheckoutOut:
+    _require_tables(db, "memberships", "membership_plans", "branches")
+    member = _member_required(db, user)
+    plan = db.get(PgMembershipPlan, plan_id)
+    if plan is None or not plan.is_active:
+        raise HTTPException(status_code=404, detail="This membership plan is unavailable.")
+    if plan.access_scope == "single_branch":
+        branch = db.get(PgBranch, payload.branch_id) if payload.branch_id else None
+        if branch is None or not branch.is_active:
+            raise HTTPException(status_code=422, detail="Select an active branch for this membership.")
+        branch_id = branch.id
+    else:
+        branch_id = None
+    access_key = branch_id or 0
+    existing = db.scalars(
+        select(PgMembership).where(
+            PgMembership.member_id == member.id,
+            func.coalesce(PgMembership.branch_id, 0) == access_key,
+            PgMembership.status.in_(("pending", "active")),
+        ).with_for_update()
+    ).all()
+    today = date.today()
+    for item in existing:
+        if item.status == "active" and item.end_date and item.end_date < today:
+            item.status = "expired"
+        else:
+            raise HTTPException(status_code=409, detail="You already have a pending or active membership for this access scope.")
+    is_free = plan.price <= 0
+    if not is_free and payload.payment_method_id is None and payload.payment_method != "apple_pay":
+        raise HTTPException(status_code=422, detail="Choose Visa or Apple Pay.")
+    payment_method_label = None if is_free else _selected_payment_label(db, member.id, payload)
+    membership = PgMembership(
+        member_id=member.id, plan_id=plan.id, branch_id=branch_id,
+        access_scope=plan.access_scope,
+        status="active" if is_free else "pending",
+        start_date=today if is_free else None,
+        end_date=_add_months(today, plan.duration_months) if is_free else None,
+    )
+    db.add(membership)
+    db.flush()
+    if is_free:
+        try:
+            db.commit()
+        except IntegrityError as exc:
+            db.rollback()
+            raise HTTPException(status_code=409, detail="You already have a pending or active membership for this access scope.") from exc
+        return MembershipCheckoutOut(membership_id=membership.id, activated=True)
+    assert payment_method_label is not None
+    payment = _new_demo_payment(
+        member.id, plan.price, payment_method_label, booking_id=None
+    )
+    db.add(payment)
+    membership.status = "active"
+    membership.start_date = today
+    membership.end_date = _add_months(today, plan.duration_months)
+    db.flush()
+    membership.payment_id = payment.id
+    try:
+        _write_notification(db, user.id, "payment_confirmed", amount=payment.amount)
+        db.commit()
+    except IntegrityError as exc:
+        db.rollback()
+        raise HTTPException(status_code=409, detail="You already have a pending or active membership for this access scope.") from exc
+    return MembershipCheckoutOut(
+        checkout_url=None, membership_id=membership.id, payment_id=payment.id, activated=True
+    )
 
 
 @router.get("/api/trainers", response_model=list[TrainerOut])
@@ -927,10 +2534,33 @@ def _get_trainer(db: Session, trainer_id: int | None, trainer_name: str | None) 
     return trainer
 
 
+def _require_trainer_branch(db: Session, trainer_id: int, branch_id: int) -> None:
+    _require_table(db, "trainer_branches")
+    assigned_trainer_id = db.scalar(
+        select(PgTrainerBranch.trainer_id)
+        .where(
+            PgTrainerBranch.trainer_id == trainer_id,
+            PgTrainerBranch.branch_id == branch_id,
+        )
+        .limit(1)
+    )
+    if assigned_trainer_id is None:
+        raise HTTPException(
+            status_code=422,
+            detail="Assign this trainer to the selected branch before scheduling the class.",
+        )
+
+
 @router.post("/api/classes", response_model=GymClassOut, status_code=201)
 def create_class(payload: ClassCreate, db: DbSession, _manager: PgManagers) -> GymClassOut:
-    _require_class_extension_fields(payload.description, payload.location)
+    _require_tables(db, "class_details", "branches", "trainer_branches")
+    if payload.branch_id is None:
+        raise HTTPException(status_code=422, detail="Choose an active branch for this class.")
+    branch = db.get(PgBranch, payload.branch_id)
+    if branch is None or not branch.is_active:
+        raise HTTPException(status_code=422, detail="Choose an active branch for this class.")
     trainer = _get_trainer(db, payload.trainer_id, payload.trainer)
+    _require_trainer_branch(db, trainer.id, branch.id)
     starts_at = _naive_utc(payload.starts_at)
     item = PgClass(
         title=payload.title,
@@ -941,6 +2571,17 @@ def create_class(payload: ClassCreate, db: DbSession, _manager: PgManagers) -> G
         trainer_id=trainer.id,
     )
     db.add(item)
+    db.flush()
+    db.add(PgClassDetails(
+        class_id=item.id, branch_id=branch.id,
+        class_type=payload.class_type.strip() if payload.class_type else None,
+        description=payload.description.strip() or None,
+        difficulty_level=payload.difficulty_level.strip() if payload.difficulty_level else None,
+        exact_location=(payload.exact_location or payload.location).strip() or None,
+        what_to_bring=payload.what_to_bring.strip() if payload.what_to_bring else None,
+        class_rules=payload.class_rules.strip() if payload.class_rules else None,
+        cancellation_policy=payload.cancellation_policy.strip() if payload.cancellation_policy else None,
+    ))
     db.commit()
     loaded = _load_class(db, item.id)
     return _class_out(loaded)
@@ -951,19 +2592,52 @@ def update_class(class_id: int, payload: ClassUpdate, db: DbSession, _manager: P
     item = _load_class(db, class_id, lock=True)
     if item is None:
         raise HTTPException(status_code=404, detail="This class could not be found.")
+    _require_tables(db, "class_details", "branches", "trainer_branches")
+    details = _class_metadata(db, class_id)
+    if details is None:
+        raise HTTPException(
+            status_code=409,
+            detail="Assign this class to a branch before editing it.",
+        )
     changes = payload.model_dump(exclude_unset=True)
     old_schedule = (item.starts_at, item.ends_at, item.trainer_id)
-    description = changes.pop("description", "")
-    location = changes.pop("location", "")
-    _require_class_extension_fields(description or "", location or "")
+    extension_fields = {
+        "description", "location", "branch_id", "class_type", "difficulty_level",
+        "exact_location", "what_to_bring", "class_rules", "cancellation_policy",
+    }
+    extension_changes = {key: changes.pop(key) for key in list(changes) if key in extension_fields}
+    branch_id = extension_changes.pop("branch_id", details.branch_id)
+    branch = db.get(PgBranch, branch_id) if branch_id is not None else None
+    if branch is None or not branch.is_active:
+        raise HTTPException(status_code=422, detail="Choose an active branch for this class.")
     trainer_name = changes.pop("trainer", None)
     has_trainer_id = "trainer_id" in changes
     trainer_id = changes.pop("trainer_id", None)
     if has_trainer_id and trainer_id is None and trainer_name is None:
-        item.trainer_id = None
+        next_trainer_id = None
     elif has_trainer_id or trainer_name is not None:
         trainer = _get_trainer(db, trainer_id, trainer_name)
-        item.trainer_id = trainer.id
+        next_trainer_id = trainer.id
+    else:
+        next_trainer_id = item.trainer_id
+    if next_trainer_id is not None:
+        _require_trainer_branch(db, next_trainer_id, branch.id)
+
+    details.branch_id = branch.id
+    for api_field, detail_field in (
+        ("description", "description"), ("class_type", "class_type"),
+        ("difficulty_level", "difficulty_level"), ("exact_location", "exact_location"),
+        ("what_to_bring", "what_to_bring"), ("class_rules", "class_rules"),
+        ("cancellation_policy", "cancellation_policy"),
+    ):
+        if api_field in extension_changes:
+            value = extension_changes[api_field]
+            setattr(details, detail_field, value.strip() or None if value else None)
+    if "location" in extension_changes:
+        value = extension_changes["location"]
+        details.exact_location = value.strip() or None if value else None
+    if has_trainer_id or trainer_name is not None:
+        item.trainer_id = next_trainer_id
     if "starts_at" in changes or "duration_minutes" in changes:
         start = changes.pop("starts_at", item.starts_at)
         duration = changes.pop("duration_minutes", item.duration_minutes)
@@ -998,28 +2672,51 @@ def delete_class(class_id: int, db: DbSession, _manager: PgManagers) -> None:
 
 @router.get("/api/admin/users", response_model=list[UserOut])
 def list_users(db: DbSession, _admin: PgAdmins, search: str = Query(default="", max_length=100)) -> list[UserOut]:
-    statement = select(PgUser).options(selectinload(PgUser.member_profiles)).outerjoin(PgMember)
+    _require_table(db, "user_security")
+    statement = select(PgUser).options(
+        selectinload(PgUser.member_profiles),
+        selectinload(PgUser.trainer_record),
+        selectinload(PgUser.security),
+    ).outerjoin(PgMember).outerjoin(PgTrainer, PgUser.trainer_id == PgTrainer.id)
     if search.strip():
         pattern = f"%{search.strip()}%"
-        statement = statement.where(or_(PgUser.username.ilike(pattern), PgMember.full_name.ilike(pattern), PgMember.email.ilike(pattern)))
+        statement = statement.where(or_(
+            PgUser.username.ilike(pattern), PgMember.full_name.ilike(pattern),
+            PgMember.email.ilike(pattern), PgTrainer.full_name.ilike(pattern),
+            PgTrainer.email.ilike(pattern),
+        ))
     rows = db.scalars(statement.distinct().order_by(PgUser.id.desc()).limit(100)).unique().all()
     return [_user_out(item) for item in rows]
 
 
 @router.post("/api/admin/users", response_model=UserOut, status_code=201)
 def create_user(payload: AdminUserCreate, db: DbSession, _admin: PgAdmins) -> UserOut:
-    if payload.role == "member" and db.scalar(select(PgMember.id).where(func.lower(PgMember.email) == payload.email)):
+    trainer = None
+    account_name = payload.name
+    account_email = payload.email
+    if payload.role == "trainer":
+        trainer = db.get(PgTrainer, payload.trainer_id)
+        if trainer is None:
+            raise HTTPException(status_code=404, detail="Select an existing trainer record.")
+        linked_user_id = db.scalar(select(PgUser.id).where(PgUser.trainer_id == trainer.id))
+        if linked_user_id is not None:
+            raise HTTPException(status_code=409, detail="This trainer already has an account.")
+        # The Admin explicitly selects a trainer_id. The linked trainer record
+        # is the source of truth for display name and login-name generation.
+        account_name, account_email = trainer.full_name, trainer.email
+    if payload.role == "member" and db.scalar(select(PgMember.id).where(func.lower(PgMember.email) == account_email)):
         raise HTTPException(status_code=409, detail="An account with this email already exists.")
     user = PgUser(
-        username=_create_unique_username(db, payload.email),
+        username=_create_unique_username(db, account_email),
         password_hash=hash_password(payload.password),
         role=payload.role,
+        trainer_id=trainer.id if trainer else None,
     )
     member = None
     if payload.role == "member":
         member = PgMember(
-            full_name=payload.name,
-            email=payload.email,
+            full_name=account_name,
+            email=account_email,
             created_at=_naive_utc(datetime.now(timezone.utc)),
         )
         user.member_profiles.append(member)
@@ -1034,15 +2731,103 @@ def create_user(payload: AdminUserCreate, db: DbSession, _admin: PgAdmins) -> Us
 
 @router.patch("/api/admin/users/{user_id}", response_model=UserOut)
 def change_user_role(user_id: int, payload: UserRoleUpdate, db: DbSession, admin: PgAdmins) -> UserOut:
-    user = db.scalar(select(PgUser).options(selectinload(PgUser.member_profiles)).where(PgUser.id == user_id))
+    _require_table(db, "user_security")
+    user = db.scalar(select(PgUser).options(selectinload(PgUser.member_profiles), selectinload(PgUser.security)).where(PgUser.id == user_id))
     if user is None:
         raise HTTPException(status_code=404, detail="This account could not be found.")
     if user.id == admin.id and payload.role != "admin":
         raise HTTPException(status_code=409, detail="You cannot remove your own admin access.")
     if payload.role == "member" and not user.member_profiles:
         raise HTTPException(status_code=409, detail="A member profile is required before this account can become a member.")
+    trainer = None
+    if payload.role == "trainer":
+        trainer = db.get(PgTrainer, payload.trainer_id)
+        if trainer is None:
+            raise HTTPException(status_code=404, detail="Select an existing trainer record.")
+        linked_user_id = db.scalar(
+            select(PgUser.id).where(PgUser.trainer_id == trainer.id, PgUser.id != user.id)
+        )
+        if linked_user_id is not None:
+            raise HTTPException(status_code=409, detail="This trainer already has an account.")
+    was_active_admin = _normal_role(user.role) == "admin" and not (user.security and user.security.deactivated_at is not None)
+    if was_active_admin and payload.role != "admin" and _active_admin_count(db) <= 1:
+        raise HTTPException(status_code=409, detail="At least one active admin account must remain.")
+    trainer_link_changed = user.trainer_id != (trainer.id if trainer else None)
+    if payload.role != user.role or trainer_link_changed:
+        _bump_session_version(db, user.id)
     user.role = payload.role
+    user.trainer_id = trainer.id if trainer else None
+    try:
+        db.commit()
+    except IntegrityError as exc:
+        db.rollback()
+        raise HTTPException(status_code=409, detail="Trainer access could not be saved; check the trainer assignment.") from exc
+    db.refresh(user)
+    return _user_out(user)
+
+
+def _active_admin_count(db: Session) -> int:
+    _require_table(db, "user_security")
+    return int(
+        db.scalar(
+            select(func.count(PgUser.id))
+            .outerjoin(PgUserSecurity, PgUserSecurity.user_id == PgUser.id)
+            .where(
+                func.lower(PgUser.role) == "admin",
+                or_(PgUserSecurity.user_id.is_(None), PgUserSecurity.deactivated_at.is_(None)),
+            )
+        )
+        or 0
+    )
+
+
+@router.patch("/api/admin/users/{user_id}/status", response_model=UserOut)
+def update_user_status(
+    user_id: int,
+    payload: AdminAccountStatusUpdate,
+    db: DbSession,
+    admin: PgAdmins,
+) -> UserOut:
+    _require_table(db, "user_security")
+    user = db.scalar(
+        select(PgUser)
+        .options(selectinload(PgUser.member_profiles), selectinload(PgUser.security))
+        .where(PgUser.id == user_id)
+        .with_for_update()
+    )
+    if user is None:
+        raise HTTPException(status_code=404, detail="This account could not be found.")
+    if user.id == admin.id and not payload.is_active:
+        raise HTTPException(status_code=409, detail="You cannot deactivate your own account.")
+    currently_active = not (user.security and user.security.deactivated_at is not None)
+    if currently_active and not payload.is_active and _normal_role(user.role) == "admin" and _active_admin_count(db) <= 1:
+        raise HTTPException(status_code=409, detail="At least one active admin account must remain.")
+    if currently_active == payload.is_active:
+        return _user_out(user)
+
+    now = datetime.now(timezone.utc)
+    table = PgUserSecurity.__table__
+    insert = pg_insert if db.get_bind().dialect.name == "postgresql" else sqlite_insert
+    db.execute(
+        insert(table)
+        .values(
+            user_id=user.id,
+            session_version=1,
+            deactivated_at=None if payload.is_active else now,
+            updated_at=now,
+        )
+        .on_conflict_do_update(
+            index_elements=[table.c.user_id],
+            set_={
+                "session_version": table.c.session_version + 1,
+                "deactivated_at": None if payload.is_active else now,
+                "updated_at": now,
+            },
+        )
+    )
     db.commit()
+    db.refresh(user)
+    db.expire(user, ["security"])
     return _user_out(user)
 
 
@@ -1053,6 +2838,8 @@ def delete_user(user_id: int, db: DbSession, admin: PgAdmins) -> None:
         raise HTTPException(status_code=404, detail="This account could not be found.")
     if user.id == admin.id:
         raise HTTPException(status_code=409, detail="You cannot delete your own account.")
+    if _normal_role(user.role) == "admin" and not (user.security and user.security.deactivated_at is not None) and _active_admin_count(db) <= 1:
+        raise HTTPException(status_code=409, detail="At least one active admin account must remain.")
     member_ids = select(PgMember.id).where(PgMember.user_id == user_id)
     has_history = db.scalar(select(PgBooking.id).where(PgBooking.member_id.in_(member_ids)).limit(1))
     has_payments = db.scalar(select(PgPayment.id).where(PgPayment.member_id.in_(member_ids)).limit(1))
@@ -1081,10 +2868,10 @@ def _notify_class_change(db: Session, item: PgClass, old: tuple[Any, ...]) -> No
             _write_notification(db, member.user_id, "class_changed", item)
 
 
-@router.post("/api/payments", response_model=PaymentOutCompat, status_code=201)
-def pay_for_booking(payload: PaymentCreateCompat, db: DbSession, user: PgCurrentUser) -> PaymentOutCompat:
-    if payload.method not in {"card", "kaspi", "cash"}:
-        raise HTTPException(status_code=422, detail="Choose a supported payment method.")
+def _simulate_existing_booking_payment(
+    payload: PaymentCreateCompat, db: Session, user: PgUser
+) -> PaymentOutCompat:
+    _require_tables(db, "payments", "payment_methods")
     member = _member_required(db, user)
     booking = db.scalar(
         select(PgBooking)
@@ -1099,50 +2886,158 @@ def pay_for_booking(payload: PaymentCreateCompat, db: DbSession, user: PgCurrent
     price = booking.gym_class.price
     if price is None or price <= 0:
         raise HTTPException(status_code=409, detail="This class is free. No payment is needed.")
+    if _table_exists(db, "membership_booking_usage") and db.get(PgMembershipBookingUsage, booking.id):
+        raise HTTPException(status_code=409, detail="This booking is covered by an active membership.")
+    method = _selected_payment_label(db, member.id, payload)
     existing_payments = db.scalars(
         select(PgPayment)
         .where(PgPayment.booking_id == booking.id)
         .order_by(PgPayment.id.desc())
         .with_for_update()
     ).all()
-    if any(payment.status.strip().casefold() in PAID_VALUES for payment in existing_payments):
+    if any(_payment_status(payment.status) == "paid" for payment in existing_payments):
         raise HTTPException(status_code=409, detail="This booking is already paid.")
     if any(payment.member_id != member.id for payment in existing_payments):
-        db.rollback()
         raise HTTPException(status_code=409, detail="The payment owner does not match this booking.")
-    if any(payment.status.strip().casefold() in {"pending", "processing"} for payment in existing_payments):
-        raise HTTPException(status_code=409, detail="This booking already has a pending payment.")
-    now = _naive_utc(datetime.now(timezone.utc))
-    # Keep failed/refunded attempts as history and add a fresh attempt. The
-    # booking-row lock above serializes retries and prevents duplicate paid rows.
-    payment = PgPayment(
-        member_id=member.id,
-        booking_id=booking.id,
-        amount=price,
-        currency="KZT",
-        method=payload.method,
-        status="paid",
-        transaction_reference=f"gym-demo-{uuid4().hex}",
-        paid_at=now,
-        created_at=now,
-    )
+    if any(_payment_status(payment.status) == "pending" for payment in existing_payments):
+        raise HTTPException(status_code=409, detail="Cancel the old pending checkout before starting a demo payment.")
+
+    payment = _new_demo_payment(member.id, price, method, booking.id)
+    payment.booking = booking
+    payment.member = member
     db.add(payment)
-    _write_notification(db, user.id, "payment_confirmed", booking.gym_class, price)
+    _write_notification(db, user.id, "payment_confirmed", booking.gym_class, payment.amount)
     try:
         db.commit()
     except IntegrityError as exc:
         db.rollback()
-        raise HTTPException(status_code=409, detail="This booking is already paid.") from exc
-    item = db.scalar(
-        select(PgPayment)
-        .options(
-            joinedload(PgPayment.booking).joinedload(PgBooking.member),
-            joinedload(PgPayment.booking).joinedload(PgBooking.gym_class),
-            joinedload(PgPayment.member),
-        )
-        .where(PgPayment.id == payment.id)
+        raise HTTPException(status_code=409, detail="This booking already has a successful payment.") from exc
+    db.refresh(payment)
+    return _payment_out(payment)
+
+
+@router.post("/api/payments", response_model=PaymentOutCompat, status_code=201)
+def pay_for_booking(payload: PaymentCreateCompat, db: DbSession, user: PgCurrentUser) -> PaymentOutCompat:
+    return _simulate_existing_booking_payment(payload, db, user)
+
+
+@router.post("/api/payments/checkout", response_model=PaymentOutCompat, status_code=201)
+def start_class_payment_checkout(
+    payload: PaymentCreateCompat, db: DbSession, user: PgCurrentUser
+) -> PaymentOutCompat:
+    # The path is retained for frontend compatibility; this checkout is local
+    # and simulated. No hosted payment provider is contacted.
+    return _simulate_existing_booking_payment(payload, db, user)
+
+
+@router.post("/api/me/payment-methods/setup", status_code=410)
+def start_payment_method_setup(_db: DbSession, _user: PgCurrentUser) -> None:
+    raise HTTPException(
+        status_code=410,
+        detail="External payment-provider setup is disabled. Add a Demo payment method instead.",
     )
-    return _payment_out(item)
+
+
+@router.post(
+    "/api/me/payment-methods",
+    response_model=PaymentMethodOut,
+    status_code=201,
+    openapi_extra={
+        "requestBody": {
+            "required": True,
+            "content": {
+                "application/json": {
+                    "schema": {
+                        "type": "object",
+                        "required": ["card_number", "expiry"],
+                        "additionalProperties": False,
+                        "properties": {
+                            "card_number": {"type": "string", "minLength": 16, "maxLength": 23},
+                            "expiry": {"type": "string", "pattern": "^(0[1-9]|1[0-2])/[0-9]{2}$"},
+                        },
+                    }
+                }
+            },
+        }
+    },
+)
+async def add_demo_payment_method(request: Request, db: DbSession, user: PgCurrentUser) -> PaymentMethodOut:
+    _require_table(db, "payment_methods")
+    member = _member_required(db, user)
+    try:
+        request_data = await request.json()
+    except Exception:
+        raise HTTPException(status_code=422, detail="Enter the supported Visa test card and expiry date.") from None
+    if not isinstance(request_data, dict):
+        raise HTTPException(status_code=422, detail="Enter the supported Visa test card and expiry date.")
+    try:
+        payload = DemoVisaCardCreate.model_validate(request_data)
+    except ValidationError:
+        # Never echo validation inputs: they may contain card details.
+        raise HTTPException(status_code=422, detail="Enter the supported Visa test card and expiry date.") from None
+    card_number = payload.card_number.get_secret_value()
+    item = PgPaymentMethod(
+        member_id=member.id,
+        provider="demo",
+        provider_customer_reference=None,
+        provider_method_reference=f"demo-visa-{uuid4().hex}",
+        brand="Visa",
+        last4=card_number[-4:],
+        is_active=True,
+        created_at=_naive_utc(datetime.now(timezone.utc)),
+    )
+    db.add(item)
+    try:
+        db.commit()
+    except IntegrityError as exc:
+        db.rollback()
+        raise HTTPException(status_code=409, detail="This demo payment method could not be saved.") from exc
+    db.refresh(item)
+    return PaymentMethodOut(
+        id=item.id, provider=item.provider, brand=item.brand, last4=item.last4,
+        is_active=item.is_active, created_at=_utc(item.created_at),
+    )
+
+
+@router.get("/api/me/payment-methods", response_model=list[PaymentMethodOut])
+def my_payment_methods(db: DbSession, user: PgCurrentUser) -> list[PaymentMethodOut]:
+    _require_table(db, "payment_methods")
+    member = _member_required(db, user)
+    rows = db.scalars(
+        select(PgPaymentMethod).where(
+            PgPaymentMethod.member_id == member.id,
+            PgPaymentMethod.provider == "demo",
+            PgPaymentMethod.is_active.is_(True),
+        ).order_by(PgPaymentMethod.created_at.desc(), PgPaymentMethod.id.desc())
+    ).all()
+    return [PaymentMethodOut(
+        id=item.id, provider=item.provider, brand=item.brand, last4=item.last4,
+        is_active=item.is_active, created_at=_utc(item.created_at),
+    ) for item in rows]
+
+
+@router.delete("/api/me/payment-methods/{payment_method_id}", status_code=204)
+def remove_payment_method(payment_method_id: int, db: DbSession, user: PgCurrentUser) -> None:
+    _require_table(db, "payment_methods")
+    member = _member_required(db, user)
+    item = db.scalar(select(PgPaymentMethod).where(
+        PgPaymentMethod.id == payment_method_id,
+        PgPaymentMethod.member_id == member.id,
+        PgPaymentMethod.provider == "demo",
+        PgPaymentMethod.is_active.is_(True),
+    ).with_for_update())
+    if item is None:
+        raise HTTPException(status_code=404, detail="This saved demo payment method could not be found.")
+    item.is_active = False
+    db.commit()
+
+
+@router.post("/api/payments/stripe/webhook", status_code=410)
+async def stripe_payment_webhook(_request: Request) -> None:
+    raise HTTPException(
+        status_code=410,
+        detail="Stripe and external payment webhooks are disabled; payments in this project are Demo/Test only.",
+    )
 
 
 @router.get("/api/me/payments", response_model=list[MyBookingPaymentCompat])
@@ -1161,10 +3056,15 @@ def my_payments(db: DbSession, user: PgCurrentUser) -> list[MyBookingPaymentComp
     for booking in bookings:
         price = booking.gym_class.price or Decimal("0")
         payment = max(booking.payments, key=lambda row: row.id, default=None)
-        status_value = "free" if price <= 0 else _payment_status(payment.status) if payment else "unpaid"
+        covered_by_membership = bool(
+            _table_exists(db, "membership_booking_usage")
+            and db.get(PgMembershipBookingUsage, booking.id)
+        )
+        status_value = "free" if price <= 0 else "paid" if covered_by_membership else _payment_status(payment.status) if payment else "unpaid"
         results.append(
             MyBookingPaymentCompat(
                 booking_id=booking.id,
+                payment_id=payment.id if payment else None,
                 gym_class_id=booking.gym_class_id,
                 class_title=booking.gym_class.title,
                 starts_at=_utc(booking.gym_class.starts_at) or booking.gym_class.starts_at,
@@ -1261,35 +3161,48 @@ def mark_read(notification_id: int, db: DbSession, user: PgCurrentUser) -> Notif
 @router.get("/api/admin/overview", response_model=AdminOverviewCompat)
 def admin_overview(db: DbSession, _admin: PgAdmins) -> AdminOverviewCompat:
     user_rows = db.execute(select(PgUser.role, func.count(PgUser.id)).group_by(PgUser.role)).all()
-    users_by_role = {role: 0 for role in ("member", "staff", "admin")}
+    users_by_role = {role: 0 for role in ("member", "trainer", "staff", "admin")}
     for role, count in user_rows:
         users_by_role[_normal_role(role)] = count
     status_rows = db.execute(select(PgBooking.status, func.count(PgBooking.id)).group_by(PgBooking.status)).all()
     active_count = sum(count for value, count in status_rows if value.strip().casefold() in ACTIVE_BOOKING_VALUES)
     cancelled_count = sum(count for value, count in status_rows if value.strip().casefold() in CANCELLED_BOOKING_VALUES)
-    classes = db.scalars(
-        select(PgClass).options(joinedload(PgClass.trainer_record), selectinload(PgClass.bookings))
-    ).unique().all()
-    rows = [
-        ClassOccupancyCompat(
+    booking_counts = (
+        select(
+            PgBooking.gym_class_id.label("class_id"),
+            func.count(PgBooking.id).label("booked_count"),
+        )
+        .where(_active_expression())
+        .group_by(PgBooking.gym_class_id)
+        .subquery()
+    )
+    class_rows = db.execute(
+        select(PgClass, func.coalesce(booking_counts.c.booked_count, 0))
+        .outerjoin(booking_counts, booking_counts.c.class_id == PgClass.id)
+        .options(joinedload(PgClass.trainer_record))
+    ).all()
+    rows = []
+    total_capacity = 0
+    total_booked = 0
+    for item, raw_booked_count in class_rows:
+        booked_count = int(raw_booked_count)
+        total_capacity += item.capacity
+        total_booked += booked_count
+        rows.append(ClassOccupancyCompat(
             id=item.id,
             title=item.title,
             trainer=item.trainer,
             starts_at=_utc(item.starts_at) or item.starts_at,
             capacity=item.capacity,
-            booked_count=item.booked_count,
-            occupancy_percent=round(item.booked_count * 100 / item.capacity, 1) if item.capacity else 0,
-        )
-        for item in classes
-    ]
+            booked_count=booked_count,
+            occupancy_percent=round(booked_count * 100 / item.capacity, 1) if item.capacity else 0,
+        ))
     rows.sort(key=lambda row: (-row.occupancy_percent, -row.booked_count, row.starts_at))
-    total_capacity = sum(item.capacity for item in classes)
-    total_booked = sum(item.booked_count for item in classes)
     return AdminOverviewCompat(
         total_users=sum(users_by_role.values()),
         users_by_role=users_by_role,
         total_trainers=db.scalar(select(func.count(PgTrainer.id))) or 0,
-        total_classes=len(classes),
+        total_classes=len(class_rows),
         active_bookings=active_count,
         cancelled_bookings=cancelled_count,
         total_capacity=total_capacity,
@@ -1307,7 +3220,6 @@ def admin_bookings(
     statement = select(PgBooking).options(
         joinedload(PgBooking.member),
         joinedload(PgBooking.gym_class).joinedload(PgClass.trainer_record),
-        joinedload(PgBooking.gym_class).selectinload(PgClass.bookings),
     )
     if status == "booked":
         statement = statement.where(_active_expression())

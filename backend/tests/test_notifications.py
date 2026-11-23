@@ -1,5 +1,11 @@
 """Tests for the notification system (owner: Nazym, Week 12)."""
 
+import os
+
+# Keep test collection isolated from the developer's configured database.
+os.environ["APP_ENV"] = "test"
+os.environ["DATABASE_URL"] = "sqlite://"
+
 import tempfile
 import unittest
 from datetime import datetime, timezone

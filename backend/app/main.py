@@ -4,8 +4,8 @@ from typing import Annotated
 
 from fastapi import APIRouter, Depends, FastAPI, HTTPException, Query, status
 from fastapi.middleware.cors import CORSMiddleware
-from sqlalchemy import case, delete, or_, select, update
-from sqlalchemy.exc import IntegrityError
+from sqlalchemy import case, delete, or_, select, text, update
+from sqlalchemy.exc import IntegrityError, SQLAlchemyError
 from sqlalchemy.orm import Session, joinedload
 
 from app import models
@@ -54,7 +54,7 @@ app.add_middleware(
     CORSMiddleware,
     allow_origins=CORS_ORIGINS,
     allow_credentials=True,
-    allow_methods=["GET", "POST", "PATCH", "DELETE"],
+    allow_methods=["GET", "POST", "PUT", "PATCH", "DELETE"],
     allow_headers=["Authorization", "Content-Type"],
 )
 legacy_router = APIRouter()
@@ -68,6 +68,18 @@ def issue_token(user: User) -> TokenOut:
 @app.get("/api/health")
 def health_check() -> dict[str, str]:
     return {"status": "ok"}
+
+
+@app.get("/api/health/ready")
+def database_readiness_check(db: DbSession) -> dict[str, str]:
+    """Return ready only when the configured database accepts a simple query."""
+    try:
+        db.execute(text("SELECT 1"))
+    except SQLAlchemyError as exc:
+        db.rollback()
+        # Keep connection details and credentials out of public health output.
+        raise HTTPException(status_code=503, detail="Database is unavailable.") from exc
+    return {"status": "ready", "database": "ready"}
 
 
 @legacy_router.post("/api/auth/register", response_model=TokenOut, status_code=201)
@@ -399,6 +411,17 @@ def delete_trainer(
 @legacy_router.post("/api/classes", response_model=GymClassOut, status_code=201)
 def create_class(payload: ClassCreate, db: DbSession, _manager: ClassManagers) -> GymClass:
     values = payload.model_dump()
+    expansion_fields = (
+        "branch_id", "class_type", "difficulty_level", "exact_location",
+        "what_to_bring", "class_rules", "cancellation_policy",
+    )
+    if any(values.get(field) not in (None, "") for field in expansion_fields):
+        raise HTTPException(
+            status_code=409,
+            detail="Branch and expanded class details require the PostgreSQL additive migration.",
+        )
+    for field in expansion_fields:
+        values.pop(field, None)
     trainer_id = values.pop("trainer_id")
     trainer_name = values.get("trainer")
     if trainer_id is not None:
@@ -426,6 +449,17 @@ def update_class(
     if gym_class is None:
         raise HTTPException(status_code=404, detail="This class could not be found.")
     changes = payload.model_dump(exclude_unset=True)
+    expansion_fields = (
+        "branch_id", "class_type", "difficulty_level", "exact_location",
+        "what_to_bring", "class_rules", "cancellation_policy",
+    )
+    if any(changes.get(field) not in (None, "") for field in expansion_fields):
+        raise HTTPException(
+            status_code=409,
+            detail="Branch and expanded class details require the PostgreSQL additive migration.",
+        )
+    for field in expansion_fields:
+        changes.pop(field, None)
     if any(value is None for field, value in changes.items() if field != "trainer_id"):
         raise HTTPException(status_code=422, detail="Class fields cannot be empty.")
     if "trainer_id" in changes:
@@ -515,6 +549,11 @@ def list_users(
 
 @legacy_router.post("/api/admin/users", response_model=UserOut, status_code=201)
 def create_user(payload: AdminUserCreate, db: DbSession, _admin: Admins) -> User:
+    if payload.role == "trainer":
+        raise HTTPException(
+            status_code=409,
+            detail="Trainer account linking is available only with the PostgreSQL Trainer Attendance migration.",
+        )
     if db.scalar(select(User).where(User.email == payload.email)):
         raise HTTPException(status_code=409, detail="An account with this email already exists.")
     user = User(
@@ -537,6 +576,11 @@ def create_user(payload: AdminUserCreate, db: DbSession, _admin: Admins) -> User
 def change_user_role(
     user_id: int, payload: UserRoleUpdate, db: DbSession, admin: Admins
 ) -> User:
+    if payload.role == "trainer":
+        raise HTTPException(
+            status_code=409,
+            detail="Trainer account linking is available only with the PostgreSQL Trainer Attendance migration.",
+        )
     user = db.get(User, user_id)
     if user is None:
         raise HTTPException(status_code=404, detail="This account could not be found.")
