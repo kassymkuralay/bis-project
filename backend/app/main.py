@@ -74,6 +74,10 @@ def health_check() -> dict[str, str]:
 def database_readiness_check(db: DbSession) -> dict[str, str]:
     """Return ready only when the configured database accepts a simple query."""
     try:
+        # Bound the readiness query itself; the Render liveness probe uses
+        # /api/health and therefore does not wait on database availability.
+        if engine.dialect.name == "postgresql":
+            db.execute(text("SET LOCAL statement_timeout = '1000ms'"))
         db.execute(text("SELECT 1"))
     except SQLAlchemyError as exc:
         db.rollback()

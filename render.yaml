@@ -6,7 +6,8 @@ services:
     plan: free
     buildCommand: pip install -r requirements.txt
     startCommand: uvicorn app.main:app --host 0.0.0.0 --port $PORT
-    healthCheckPath: /api/health/ready
+    # Liveness must not depend on Supabase; Render's probe budget is 5 seconds.
+    healthCheckPath: /api/health
     envVars:
       - key: APP_ENV
         value: production
@@ -19,7 +20,9 @@ services:
       - key: DATABASE_MAX_OVERFLOW
         value: "1"
       - key: DATABASE_POOL_TIMEOUT
-        value: "30"
+        value: "3"
+      - key: DATABASE_CONNECT_TIMEOUT
+        value: "3"
       - key: DATABASE_POOL_RECYCLE
         value: "1800"
       - key: JWT_SECRET_KEY

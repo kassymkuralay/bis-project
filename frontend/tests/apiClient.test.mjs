@@ -10,7 +10,7 @@ async function loadClient({ shortTimeout = false, apiRoot = '"http://testserver"
     'const API_ROOT = (import.meta.env.VITE_API_URL?.trim().replace(/\\/+$/, "")) ||\n  (import.meta.env.DEV ? "http://localhost:8000" : "");',
     `const API_ROOT = ${apiRoot};`,
   );
-  if (shortTimeout) code = code.replace("const REQUEST_TIMEOUT_MS = 20_000;", "const REQUEST_TIMEOUT_MS = 5;");
+  if (shortTimeout) code = code.replace("const REQUEST_TIMEOUT_MS = 30_000;", "const REQUEST_TIMEOUT_MS = 5;");
   const compiled = ts.transpileModule(code, {
     compilerOptions: { module: ts.ModuleKind.ESNext, target: ts.ScriptTarget.ES2022 },
   }).outputText;
@@ -50,6 +50,57 @@ test("overlapping read requests share one in-flight fetch", async () => {
     const [first, second] = await Promise.all([api.classes(), api.classes()]);
     assert.deepEqual(first, []);
     assert.deepEqual(second, []);
+    assert.equal(count, 1);
+  } finally {
+    globalThis.fetch = previousFetch;
+  }
+});
+
+test("a transient network failure is retried once for a read request", async () => {
+  const previousFetch = globalThis.fetch;
+  let count = 0;
+  globalThis.fetch = async () => {
+    count += 1;
+    if (count === 1) throw new TypeError("Failed to fetch");
+    return new Response("[]", { status: 200, headers: { "Content-Type": "application/json" } });
+  };
+  try {
+    const { api } = await loadClient();
+    assert.deepEqual(await api.classes(), []);
+    assert.equal(count, 2);
+  } finally {
+    globalThis.fetch = previousFetch;
+  }
+});
+
+test("a temporary gateway response is retried once for a read request", async () => {
+  const previousFetch = globalThis.fetch;
+  let count = 0;
+  globalThis.fetch = async () => {
+    count += 1;
+    return count === 1
+      ? new Response(JSON.stringify({ detail: "temporarily unavailable" }), { status: 503 })
+      : new Response("[]", { status: 200, headers: { "Content-Type": "application/json" } });
+  };
+  try {
+    const { api } = await loadClient();
+    assert.deepEqual(await api.classes(), []);
+    assert.equal(count, 2);
+  } finally {
+    globalThis.fetch = previousFetch;
+  }
+});
+
+test("mutations are never automatically retried after a network failure", async () => {
+  const previousFetch = globalThis.fetch;
+  let count = 0;
+  globalThis.fetch = async () => {
+    count += 1;
+    throw new TypeError("Failed to fetch");
+  };
+  try {
+    const { api } = await loadClient();
+    await assert.rejects(api.book("member-token", 4), TypeError);
     assert.equal(count, 1);
   } finally {
     globalThis.fetch = previousFetch;

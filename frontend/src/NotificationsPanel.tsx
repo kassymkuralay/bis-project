@@ -3,12 +3,12 @@
 // read / unread status. Data comes from /api/notifications (backend/app/notifications.py).
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { ReactNode } from "react";
-import { api } from "./api";
+import { api, ApiError } from "./api";
 import type { AppNotification, Language, NotificationKind } from "./types";
 import { formatLocalizedDate } from "./dateFormat";
 import "./notifications.css";
 
-const REFRESH_EVERY_MS = 20_000;
+const REFRESH_EVERY_MS = 60_000;
 
 const labels = {
   en: {
@@ -52,27 +52,45 @@ export function notificationsTitle(language: Language): string {
 }
 
 /**
- * Unread counter for the sidebar badge. Reloads every 20 seconds and whenever
- * `refreshKey` changes (App passes the current page, so it updates on navigation).
+ * Unread counter for the sidebar badge. Polls only while the tab is visible,
+ * refreshes when the user returns, and keeps the last good count on network errors.
  */
 export function useUnreadNotifications(token: string, refreshKey: string): [number, () => void] {
   const [unread, setUnread] = useState(0);
+  const requestVersion = useRef(0);
 
   const refresh = useCallback(() => {
+    const requestId = ++requestVersion.current;
     if (!token) {
       setUnread(0);
       return;
     }
     api.unreadNotificationCount(token)
-      .then((result) => setUnread(result.unread))
-      .catch(() => setUnread(0));
+      .then((result) => {
+        if (requestId === requestVersion.current) setUnread(result.unread);
+      })
+      // A transient API failure must not make existing unread notifications disappear.
+      .catch((reason: unknown) => {
+        if (reason instanceof ApiError && reason.status === 401 && requestId === requestVersion.current) {
+          setUnread(0);
+        }
+      });
   }, [token]);
 
   useEffect(() => {
     refresh();
     if (!token) return;
-    const timer = window.setInterval(refresh, REFRESH_EVERY_MS);
-    return () => window.clearInterval(timer);
+    const refreshIfVisible = () => {
+      if (document.visibilityState === "visible") refresh();
+    };
+    const timer = window.setInterval(refreshIfVisible, REFRESH_EVERY_MS);
+    window.addEventListener("focus", refreshIfVisible);
+    document.addEventListener("visibilitychange", refreshIfVisible);
+    return () => {
+      window.clearInterval(timer);
+      window.removeEventListener("focus", refreshIfVisible);
+      document.removeEventListener("visibilitychange", refreshIfVisible);
+    };
   }, [refresh, refreshKey, token]);
 
   return [unread, refresh];
@@ -117,11 +135,20 @@ export default function NotificationsPanel(props: { token: string; language: Lan
     }
   }, [props.token]);
 
-  // Load on open, then check for new notifications every 20 seconds.
+  // Load on open, then poll at a modest interval while visible. Refresh on return.
   useEffect(() => {
     void load();
-    const timer = window.setInterval(() => void load(), REFRESH_EVERY_MS);
-    return () => window.clearInterval(timer);
+    const refreshIfVisible = () => {
+      if (document.visibilityState === "visible") void load();
+    };
+    const timer = window.setInterval(refreshIfVisible, REFRESH_EVERY_MS);
+    window.addEventListener("focus", refreshIfVisible);
+    document.addEventListener("visibilitychange", refreshIfVisible);
+    return () => {
+      window.clearInterval(timer);
+      window.removeEventListener("focus", refreshIfVisible);
+      document.removeEventListener("visibilitychange", refreshIfVisible);
+    };
   }, [load]);
 
   async function markOne(id: number) {

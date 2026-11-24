@@ -31,14 +31,24 @@ export default function MembershipsPage(props: { token: string; user: User | nul
   const load = useCallback(async () => {
     setLoading(true);
     try {
-      const [planItems, branchItems, membershipItems, paymentMethodItems] = await Promise.all([
+      const results = await Promise.allSettled([
         props.manager ? api.managedMembershipPlans(props.token) : api.membershipPlans(),
         props.manager ? api.managedBranches(props.token) : api.branches(),
         props.user?.role === "member" ? api.myMemberships(props.token) : props.manager ? api.adminMemberships(props.token) : Promise.resolve([]),
         props.user?.role === "member" ? api.paymentMethods(props.token) : Promise.resolve([]),
       ]);
-      const supportedMethods = paymentMethodItems.filter(isVisaPaymentMethod);
-      setPlans(planItems); setBranches(branchItems); setMemberships(membershipItems); setPaymentMethods(supportedMethods); setPaymentMethodChoice((current) => current === "apple_pay" || supportedMethods.some((item) => item.id === current) ? current : supportedMethods[0]?.id ?? "apple_pay"); setError("");
+      const failures = results.filter((result): result is PromiseRejectedResult => result.status === "rejected");
+      const [planResult, branchResult, membershipResult, paymentMethodResult] = results;
+      if (planResult.status === "fulfilled") setPlans(planResult.value);
+      if (branchResult.status === "fulfilled") setBranches(branchResult.value);
+      if (membershipResult.status === "fulfilled") setMemberships(membershipResult.value);
+      if (paymentMethodResult.status === "fulfilled") {
+        const supportedMethods = paymentMethodResult.value.filter(isVisaPaymentMethod);
+        setPaymentMethods(supportedMethods);
+        setPaymentMethodChoice((current) => current === "apple_pay" || supportedMethods.some((item) => item.id === current) ? current : supportedMethods[0]?.id ?? "apple_pay");
+      }
+      const reason = failures[0]?.reason;
+      setError(reason ? reason instanceof ApiError ? reason.message : translationsRef.current.networkError : "");
     } catch (reason) { setError(reason instanceof ApiError ? reason.message : translationsRef.current.networkError); }
     finally { setLoading(false); }
   }, [props.manager, props.token, props.user?.role]);

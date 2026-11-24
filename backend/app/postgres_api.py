@@ -29,6 +29,7 @@ from sqlalchemy import inspect
 from sqlalchemy.orm import Session, joinedload, selectinload
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.dialects.sqlite import insert as sqlite_insert
+from starlette.concurrency import run_in_threadpool
 
 from app.auth import DbSession, read_token
 from app.postgres_models import (
@@ -248,7 +249,11 @@ def _normal_role(value: str) -> str:
 
 def _table_exists(db: Session, table_name: str) -> bool:
     schema = "public" if db.get_bind().dialect.name == "postgresql" else None
-    return inspect(db.get_bind()).has_table(table_name, schema=schema)
+    cache = db.info.setdefault("_table_exists_cache", {})
+    key = (schema, table_name)
+    if key not in cache:
+        cache[key] = inspect(db.get_bind()).has_table(table_name, schema=schema)
+    return cache[key]
 
 
 def _require_table(db: Session, table_name: str) -> None:
@@ -336,9 +341,9 @@ def _branch_out(item: PgBranch) -> BranchOut:
     )
 
 
-def _membership_out(db: Session, item: PgMembership) -> MembershipOut:
-    plan = db.get(PgMembershipPlan, item.plan_id)
-    branch = db.get(PgBranch, item.branch_id) if item.branch_id is not None else None
+def _membership_out(
+    item: PgMembership, plan: PgMembershipPlan | None, branch: PgBranch | None
+) -> MembershipOut:
     status_value = item.status
     if status_value == "active" and item.end_date and item.end_date < date.today():
         status_value = "expired"
@@ -563,16 +568,12 @@ def _trainer_out(item: PgTrainer) -> TrainerOut:
     )
 
 
-def _payment_out(item: PgPayment) -> PaymentOutCompat:
+def _payment_out(item: PgPayment, fallback_class_title: str | None = None) -> PaymentOutCompat:
     if item.booking is not None and item.booking.member_id != item.member_id:
         raise HTTPException(status_code=409, detail="The payment and booking member do not match.")
-    class_title = item.booking.gym_class.title if item.booking and item.booking.gym_class else None
-    db = Session.object_session(item)
-    if class_title is None and db and _table_exists(db, "class_booking_holds"):
-        hold = db.scalar(select(PgClassBookingHold).where(PgClassBookingHold.payment_id == item.id))
-        if hold:
-            gym_class = db.get(PgClass, hold.class_id)
-            class_title = gym_class.title if gym_class else None
+    class_title = (
+        item.booking.gym_class.title if item.booking and item.booking.gym_class else fallback_class_title
+    )
     return PaymentOutCompat(
         id=item.id,
         booking_id=item.booking_id,
@@ -588,24 +589,16 @@ def _payment_out(item: PgPayment) -> PaymentOutCompat:
     )
 
 
-def _payment_history_out(item: PgPayment) -> PaymentHistoryCompat:
+def _payment_history_out(
+    item: PgPayment,
+    fallback_class_title: str | None = None,
+    membership_name: str | None = None,
+) -> PaymentHistoryCompat:
     if item.booking is not None and item.booking.member_id != item.member_id:
         raise HTTPException(status_code=409, detail="The payment and booking member do not match.")
-    membership_name = None
-    db = Session.object_session(item)
-    class_title = item.booking.gym_class.title if item.booking and item.booking.gym_class else None
-    if db and item.booking is None and _table_exists(db, "class_booking_holds"):
-        hold = db.scalar(select(PgClassBookingHold).where(PgClassBookingHold.payment_id == item.id))
-        if hold:
-            gym_class = db.get(PgClass, hold.class_id)
-            class_title = gym_class.title if gym_class else None
-    if db and _table_exists(db, "memberships"):
-        membership = db.scalar(
-            select(PgMembership).where(PgMembership.payment_id == item.id)
-        )
-        if membership:
-            plan = db.get(PgMembershipPlan, membership.plan_id)
-            membership_name = plan.name if plan else None
+    class_title = (
+        item.booking.gym_class.title if item.booking and item.booking.gym_class else fallback_class_title
+    )
     return PaymentHistoryCompat(
         id=item.id,
         booking_id=item.booking_id,
@@ -617,6 +610,33 @@ def _payment_history_out(item: PgPayment) -> PaymentHistoryCompat:
         status=_payment_status(item.status),
         membership_name=membership_name,
     )
+
+
+def _payment_related_titles(
+    db: Session, payments: list[PgPayment]
+) -> tuple[dict[int, str], dict[int, str]]:
+    """Fetch legacy hold and membership display names in batches, not per payment."""
+    payment_ids = [item.id for item in payments]
+    if not payment_ids:
+        return {}, {}
+
+    class_titles: dict[int, str] = {}
+    membership_names: dict[int, str] = {}
+    if _table_exists(db, "class_booking_holds"):
+        hold_rows = db.execute(
+            select(PgClassBookingHold.payment_id, PgClass.title)
+            .join(PgClass, PgClass.id == PgClassBookingHold.class_id)
+            .where(PgClassBookingHold.payment_id.in_(payment_ids))
+        ).all()
+        class_titles.update({payment_id: title for payment_id, title in hold_rows})
+    if _table_exists(db, "memberships"):
+        membership_rows = db.execute(
+            select(PgMembership.payment_id, PgMembershipPlan.name)
+            .join(PgMembershipPlan, PgMembershipPlan.id == PgMembership.plan_id)
+            .where(PgMembership.payment_id.in_(payment_ids))
+        ).all()
+        membership_names.update({payment_id: name for payment_id, name in membership_rows})
+    return class_titles, membership_names
 
 
 def _canonical_notification_kind(value: str | None) -> str:
@@ -2361,18 +2381,27 @@ def update_membership_plan(
 def my_memberships(db: DbSession, user: PgCurrentUser) -> list[MembershipOut]:
     _require_tables(db, "memberships", "membership_plans")
     member = _member_required(db, user)
-    rows = db.scalars(
-        select(PgMembership).where(PgMembership.member_id == member.id)
+    rows = db.execute(
+        select(PgMembership, PgMembershipPlan, PgBranch)
+        .outerjoin(PgMembershipPlan, PgMembershipPlan.id == PgMembership.plan_id)
+        .outerjoin(PgBranch, PgBranch.id == PgMembership.branch_id)
+        .where(PgMembership.member_id == member.id)
         .order_by(PgMembership.created_at.desc(), PgMembership.id.desc())
     ).all()
-    return [_membership_out(db, item) for item in rows]
+    return [_membership_out(item, plan, branch) for item, plan, branch in rows]
 
 
 @router.get("/api/admin/memberships", response_model=list[MembershipOut])
 def all_memberships(db: DbSession, _manager: PgManagers) -> list[MembershipOut]:
     _require_tables(db, "memberships", "membership_plans")
-    rows = db.scalars(select(PgMembership).order_by(PgMembership.created_at.desc()).limit(500)).all()
-    return [_membership_out(db, item) for item in rows]
+    rows = db.execute(
+        select(PgMembership, PgMembershipPlan, PgBranch)
+        .outerjoin(PgMembershipPlan, PgMembershipPlan.id == PgMembership.plan_id)
+        .outerjoin(PgBranch, PgBranch.id == PgMembership.branch_id)
+        .order_by(PgMembership.created_at.desc(), PgMembership.id.desc())
+        .limit(500)
+    ).all()
+    return [_membership_out(item, plan, branch) for item, plan, branch in rows]
 
 
 @router.post("/api/membership-plans/{plan_id}/checkout", response_model=MembershipCheckoutOut, status_code=201)
@@ -2938,6 +2967,35 @@ def start_payment_method_setup(_db: DbSession, _user: PgCurrentUser) -> None:
     )
 
 
+def _save_demo_payment_method(
+    payload: DemoVisaCardCreate, db: Session, user: PgUser
+) -> PaymentMethodOut:
+    _require_table(db, "payment_methods")
+    member = _member_required(db, user)
+    card_number = payload.card_number.get_secret_value()
+    item = PgPaymentMethod(
+        member_id=member.id,
+        provider="demo",
+        provider_customer_reference=None,
+        provider_method_reference=f"demo-visa-{uuid4().hex}",
+        brand="Visa",
+        last4=card_number[-4:],
+        is_active=True,
+        created_at=_naive_utc(datetime.now(timezone.utc)),
+    )
+    db.add(item)
+    try:
+        db.commit()
+    except IntegrityError as exc:
+        db.rollback()
+        raise HTTPException(status_code=409, detail="This demo payment method could not be saved.") from exc
+    db.refresh(item)
+    return PaymentMethodOut(
+        id=item.id, provider=item.provider, brand=item.brand, last4=item.last4,
+        is_active=item.is_active, created_at=_utc(item.created_at),
+    )
+
+
 @router.post(
     "/api/me/payment-methods",
     response_model=PaymentMethodOut,
@@ -2962,8 +3020,6 @@ def start_payment_method_setup(_db: DbSession, _user: PgCurrentUser) -> None:
     },
 )
 async def add_demo_payment_method(request: Request, db: DbSession, user: PgCurrentUser) -> PaymentMethodOut:
-    _require_table(db, "payment_methods")
-    member = _member_required(db, user)
     try:
         request_data = await request.json()
     except Exception:
@@ -2975,28 +3031,9 @@ async def add_demo_payment_method(request: Request, db: DbSession, user: PgCurre
     except ValidationError:
         # Never echo validation inputs: they may contain card details.
         raise HTTPException(status_code=422, detail="Enter the supported Visa test card and expiry date.") from None
-    card_number = payload.card_number.get_secret_value()
-    item = PgPaymentMethod(
-        member_id=member.id,
-        provider="demo",
-        provider_customer_reference=None,
-        provider_method_reference=f"demo-visa-{uuid4().hex}",
-        brand="Visa",
-        last4=card_number[-4:],
-        is_active=True,
-        created_at=_naive_utc(datetime.now(timezone.utc)),
-    )
-    db.add(item)
-    try:
-        db.commit()
-    except IntegrityError as exc:
-        db.rollback()
-        raise HTTPException(status_code=409, detail="This demo payment method could not be saved.") from exc
-    db.refresh(item)
-    return PaymentMethodOut(
-        id=item.id, provider=item.provider, brand=item.brand, last4=item.last4,
-        is_active=item.is_active, created_at=_utc(item.created_at),
-    )
+    # Keep synchronous SQLAlchemy work off the event loop while retaining the
+    # custom safe-validation response for potentially sensitive card input.
+    return await run_in_threadpool(_save_demo_payment_method, payload, db, user)
 
 
 @router.get("/api/me/payment-methods", response_model=list[PaymentMethodOut])
@@ -3052,14 +3089,18 @@ def my_payments(db: DbSession, user: PgCurrentUser) -> list[MyBookingPaymentComp
         .where(PgBooking.member_id == member.id, _active_expression())
         .order_by(PgBooking.id.desc())
     ).unique().all()
+    membership_booking_ids: set[int] = set()
+    if bookings and _table_exists(db, "membership_booking_usage"):
+        membership_booking_ids = set(db.scalars(
+            select(PgMembershipBookingUsage.booking_id).where(
+                PgMembershipBookingUsage.booking_id.in_([item.id for item in bookings])
+            )
+        ).all())
     results = []
     for booking in bookings:
         price = booking.gym_class.price or Decimal("0")
         payment = max(booking.payments, key=lambda row: row.id, default=None)
-        covered_by_membership = bool(
-            _table_exists(db, "membership_booking_usage")
-            and db.get(PgMembershipBookingUsage, booking.id)
-        )
+        covered_by_membership = booking.id in membership_booking_ids
         status_value = "free" if price <= 0 else "paid" if covered_by_membership else _payment_status(payment.status) if payment else "unpaid"
         results.append(
             MyBookingPaymentCompat(
@@ -3094,7 +3135,15 @@ def my_payment_history(
         )
         .limit(200)
     ).unique().all()
-    return [_payment_history_out(item) for item in rows]
+    class_titles, membership_names = _payment_related_titles(db, rows)
+    return [
+        _payment_history_out(
+            item,
+            class_titles.get(item.id),
+            membership_names.get(item.id),
+        )
+        for item in rows
+    ]
 
 
 @router.get("/api/admin/payments", response_model=list[PaymentOutCompat])
@@ -3112,7 +3161,8 @@ def all_payments(db: DbSession, _admin: PgAdmins) -> list[PaymentOutCompat]:
         )
         .limit(200)
     ).unique().all()
-    return [_payment_out(item) for item in rows]
+    class_titles, _membership_names = _payment_related_titles(db, rows)
+    return [_payment_out(item, class_titles.get(item.id)) for item in rows]
 
 
 @router.get("/api/notifications/me", response_model=list[NotificationOutCompat])

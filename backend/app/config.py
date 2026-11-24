@@ -52,8 +52,9 @@ def _positive_int_setting(name: str, default: int, *, allow_zero: bool = False) 
 
 DATABASE_POOL_SIZE = _positive_int_setting("DATABASE_POOL_SIZE", 5)
 DATABASE_MAX_OVERFLOW = _positive_int_setting("DATABASE_MAX_OVERFLOW", 5, allow_zero=True)
-DATABASE_POOL_TIMEOUT = _positive_int_setting("DATABASE_POOL_TIMEOUT", 30)
+DATABASE_POOL_TIMEOUT = _positive_int_setting("DATABASE_POOL_TIMEOUT", 3)
 DATABASE_POOL_RECYCLE = _positive_int_setting("DATABASE_POOL_RECYCLE", 1800)
+DATABASE_CONNECT_TIMEOUT = _positive_int_setting("DATABASE_CONNECT_TIMEOUT", 3)
 
 if APP_ENV == "production":
     if not configured_secret:
