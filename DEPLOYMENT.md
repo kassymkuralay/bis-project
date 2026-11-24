@@ -45,3 +45,11 @@ The production frontend does not fall back to localhost when `VITE_API_URL` is m
 - Check class availability, booking, demo payment, cancellation/refund, check-in and attendance against staging data only.
 - Confirm CORS allows only the intended frontend domains and that no credentials appear in browser bundles, Git history, or logs.
 - Real email delivery is available only after SMTP settings are configured and tested. Payments in this project are simulated; no real payment provider is configured by this deployment plan.
+
+## 6. AI support chat (optional)
+
+- Create a free Gemini API key at https://aistudio.google.com/apikey.
+- In Render, add `GEMINI_API_KEY` as a private environment value of `gym-booking-api` and redeploy. Never put the key in GitHub, `vercel.json` or any `VITE_` variable.
+- `GEMINI_MODEL` is a comma-separated list: the main model first, then backups used when Google reports it busy (503), over quota (429) or retired (404).
+- Without a key the chat still works with built-in quick answers, so the site does not break.
+
