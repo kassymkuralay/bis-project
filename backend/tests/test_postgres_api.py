@@ -50,6 +50,7 @@ from app.postgres_models import (
     PgMemberConsent,
     PgMembership,
     PgMembershipBookingUsage,
+    PgMembershipPlan,
     PgNotification,
     PgPayment,
     PgPaymentMethod,
@@ -301,13 +302,27 @@ class PostgresSchemaApiTests(unittest.TestCase):
             postgres_engine.dispose()
 
     def test_database_readiness_check_is_generic_and_does_not_expose_connection_errors(self):
-        class ReadySession:
-            def execute(self, statement):
-                self.statement = str(statement)
+        liveness_status, liveness_body = asgi_request(main_app, "GET", "/api/health")
+        self.assertEqual(liveness_status, 200)
+        self.assertEqual(liveness_body, {"status": "ok"})
 
+        class ReadySession:
+            def __init__(self):
+                self.statements = []
+
+            def execute(self, statement):
+                self.statements.append(str(statement))
+
+        ready_session = ReadySession()
+        with patch("app.main.engine") as postgres_engine:
+            postgres_engine.dialect.name = "postgresql"
+            self.assertEqual(
+                database_readiness_check(ready_session),
+                {"status": "ready", "database": "ready"},
+            )
         self.assertEqual(
-            database_readiness_check(ReadySession()),
-            {"status": "ready", "database": "ready"},
+            ready_session.statements,
+            ["SET LOCAL statement_timeout = '1000ms'", "SELECT 1"],
         )
 
         # SQLAlchemy connection failures are the only errors translated to a
@@ -442,6 +457,57 @@ class PostgresSchemaApiTests(unittest.TestCase):
     def call(self, method, path, role=None, body=None):
         token = self.tokens.get(role) if role else None
         return asgi_request(self.app, method, path, body, token)
+
+    def test_membership_and_payment_history_lists_use_batched_relationship_queries(self):
+        with self.sessions() as db:
+            plan = PgMembershipPlan(
+                name="Query Count Test Plan", price=Decimal("1000.00"),
+                duration_months=1, access_scope="all_branches", is_active=True,
+            )
+            db.add(plan)
+            db.flush()
+            now = datetime.now(timezone.utc)
+            for index in range(6):
+                payment = PgPayment(
+                    member_id=self.member.id, amount=Decimal("1000.00"), currency="KZT",
+                    method="Visa", status="Paid", transaction_reference=f"query-test-{index}",
+                    paid_at=now, created_at=now,
+                )
+                db.add(payment)
+                db.flush()
+                db.add(PgMembership(
+                    member_id=self.member.id, plan_id=plan.id, access_scope="all_branches",
+                    status="cancelled", start_date=date.today(), end_date=date.today(),
+                    payment_id=payment.id,
+                ))
+            db.commit()
+
+        statements = []
+
+        def record_select(_connection, _cursor, statement, _parameters, _context, _executemany):
+            if statement.lstrip().upper().startswith("SELECT"):
+                statements.append(statement)
+
+        event.listen(self.engine, "before_cursor_execute", record_select)
+        try:
+            membership_status, memberships = self.call("GET", "/api/me/memberships", "member")
+            self.assertEqual(membership_status, 200)
+            self.assertEqual(len(memberships), 6)
+            membership_queries = [sql for sql in statements if "FROM memberships" in sql]
+            self.assertEqual(len(membership_queries), 1)
+            self.assertIn("membership_plans", membership_queries[0])
+            self.assertIn("branches", membership_queries[0])
+
+            statements.clear()
+            history_status, history = self.call("GET", "/api/me/payment-history", "member")
+            self.assertEqual(history_status, 200)
+            self.assertEqual(len(history), 6)
+            self.assertTrue(all(item["membership_name"] == "Query Count Test Plan" for item in history))
+            membership_queries = [sql for sql in statements if "FROM memberships" in sql]
+            self.assertEqual(len(membership_queries), 1)
+            self.assertIn("membership_plans", membership_queries[0])
+        finally:
+            event.remove(self.engine, "before_cursor_execute", record_select)
 
     def test_registration_login_profile_and_logout(self):
         payload = {
@@ -1510,6 +1576,10 @@ class PostgresSchemaApiTests(unittest.TestCase):
         self.assertEqual(all_purchase_code, 201)
         cross_branch_code, _ = self.call("POST", f"/api/classes/{other_class['id']}/book", "member", {"membership_id": all_purchase["membership_id"]})
         self.assertEqual(cross_branch_code, 201)
+        payments_code, member_payments = self.call("GET", "/api/me/payments", "member")
+        self.assertEqual(payments_code, 200)
+        own_payment_view = next(item for item in member_payments if item["booking_id"] == own_booking["id"])
+        self.assertEqual(own_payment_view["payment_status"], "paid")
         self.assertEqual(self.call("GET", "/api/admin/memberships", "member")[0], 403)
 
         # An active row whose end date has passed must not authorize a booking.

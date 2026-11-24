@@ -34,7 +34,10 @@ import type {
 
 const API_ROOT = (import.meta.env.VITE_API_URL?.trim().replace(/\/+$/, "")) ||
   (import.meta.env.DEV ? "http://localhost:8000" : "");
-const REQUEST_TIMEOUT_MS = 20_000;
+// Render Free services can take a while to wake from sleep. Keep every request
+// bounded, and let safe reads retry once if the first wake-up request is lost.
+const REQUEST_TIMEOUT_MS = 30_000;
+const GET_RETRY_DELAY_MS = 750;
 const inFlightGetRequests = new Map<string, Promise<unknown>>();
 
 class ApiError extends Error {
@@ -99,12 +102,32 @@ function request<T>(path: string, token?: string, init: RequestInit = {}): Promi
   const existing = inFlightGetRequests.get(key);
   if (existing) return existing as Promise<T>;
 
-  const pending = performRequest<T>(path, token, init);
+  const pending = performReadWithRetry<T>(path, token, init);
   inFlightGetRequests.set(key, pending);
   void pending.finally(() => {
     if (inFlightGetRequests.get(key) === pending) inFlightGetRequests.delete(key);
   }).catch(() => undefined);
   return pending;
+}
+
+function isRetryableReadError(reason: unknown): boolean {
+  if (reason instanceof ApiError) {
+    return reason.status === 502 || reason.status === 503 || reason.status === 504 ||
+      reason.message === "The request timed out. Please try again.";
+  }
+  // fetch reports DNS, connection reset and CORS/network failures as TypeError.
+  return reason instanceof TypeError;
+}
+
+async function performReadWithRetry<T>(path: string, token?: string, init: RequestInit = {}): Promise<T> {
+  try {
+    return await performRequest<T>(path, token, init);
+  } catch (reason) {
+    if (!isRetryableReadError(reason)) throw reason;
+  }
+
+  await new Promise((resolve) => setTimeout(resolve, GET_RETRY_DELAY_MS));
+  return performRequest<T>(path, token, init);
 }
 
 const json = (method: string, body?: unknown): RequestInit => ({

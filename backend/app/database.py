@@ -5,6 +5,7 @@ from sqlalchemy.orm import DeclarativeBase, Session, sessionmaker
 
 from app.config import (
     DATABASE_MAX_OVERFLOW,
+    DATABASE_CONNECT_TIMEOUT,
     DATABASE_POOL_RECYCLE,
     DATABASE_POOL_SIZE,
     DATABASE_POOL_TIMEOUT,
@@ -15,8 +16,10 @@ from app.config import (
 
 is_sqlite = DATABASE_URL.startswith("sqlite")
 connect_args = {"check_same_thread": False} if is_sqlite else {}
-if not is_sqlite and DATABASE_SSLMODE:
-    connect_args["sslmode"] = DATABASE_SSLMODE
+if not is_sqlite:
+    connect_args["connect_timeout"] = DATABASE_CONNECT_TIMEOUT
+    if DATABASE_SSLMODE:
+        connect_args["sslmode"] = DATABASE_SSLMODE
 
 engine_options = {"connect_args": connect_args, "pool_pre_ping": True, "hide_parameters": True}
 if not is_sqlite:

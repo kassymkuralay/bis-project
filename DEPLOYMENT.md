@@ -24,8 +24,8 @@ This project is prepared for a FastAPI service on Render, a Vite static site on 
    - `JWT_SECRET_KEY`: newly generated production-only key, not a development or staging key.
    - `CORS_ORIGINS`: the exact Vercel production origin(s), comma-separated, with no path.
    - `FRONTEND_BASE_URL`: the primary Vercel HTTPS origin, with no trailing slash.
-3. Keep `DATABASE_SSLMODE=require`. The Blueprint starts FastAPI with Render's `$PORT` and checks `/api/health/ready`.
-4. Confirm `/api/health` and `/api/health/ready` return success from the Render service before connecting the frontend.
+3. Keep `DATABASE_SSLMODE=require`. The Blueprint starts FastAPI with Render's `$PORT` and uses `/api/health` as its liveness check. This route stays responsive when Supabase is temporarily unavailable; it does not imply database readiness.
+4. Confirm `/api/health` and `/api/health/ready` return success from the Render service before connecting the frontend. Readiness applies bounded PostgreSQL connect and pool timeouts and returns HTTP 503 when the database cannot be reached.
 
 The normal production startup must not create tables or run migrations. Review and apply database migrations separately to a staging copy first; do not run them from the Render start command.
 
