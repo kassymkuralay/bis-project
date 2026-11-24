@@ -8,6 +8,7 @@ import "./support-chat.css";
 
 const API_ROOT = (import.meta.env.VITE_API_URL?.trim().replace(/\/+$/, "")) ||
   (import.meta.env.DEV ? "http://localhost:8000" : "");
+const SUPPORT_REQUEST_TIMEOUT_MS = 21_000;
 
 interface ChatMessage {
   role: "user" | "assistant";
@@ -86,6 +87,8 @@ export default function SupportChat(props: {
     setDraft("");
     setError("");
     setBusy(true);
+    const controller = new AbortController();
+    const timeout = window.setTimeout(() => controller.abort(), SUPPORT_REQUEST_TIMEOUT_MS);
     try {
       const now = Date.now();
       const upcoming = props.classes
@@ -95,6 +98,7 @@ export default function SupportChat(props: {
       const response = await fetch(API_ROOT + "/api/support/chat", {
         method: "POST",
         headers: { "Content-Type": "application/json", Authorization: "Bearer " + props.token },
+        signal: controller.signal,
         body: JSON.stringify({
           message: text.slice(0, 1000),
           language: props.language,
@@ -112,6 +116,7 @@ export default function SupportChat(props: {
     } catch (reason) {
       setError(reason instanceof Error && reason.message === "rate" ? t.tooMany : t.error);
     } finally {
+      window.clearTimeout(timeout);
       setBusy(false);
     }
   }

@@ -90,6 +90,31 @@ class SupportChatTests(unittest.TestCase):
         self.assertEqual(reply["source"], "faq")
         self.assertIn("Төлемдер", reply["reply"])
 
+    def test_gemini_socket_timeout_uses_remaining_overall_budget(self):
+        with mock.patch.object(support.time, "monotonic", return_value=100.0):
+            with mock.patch.object(support.urllib.request, "urlopen", side_effect=TimeoutError("slow")) as urlopen:
+                with self.assertRaises(support._TryNextModel):
+                    support._post_with_retry(
+                        "https://example.test/generate",
+                        b"{}",
+                        "test-key",
+                        deadline=104.0,
+                    )
+        self.assertEqual(urlopen.call_count, 1)
+        self.assertEqual(urlopen.call_args.kwargs["timeout"], 4.0)
+
+    def test_gemini_models_share_one_overall_deadline(self):
+        with mock.patch.dict(os.environ, {
+            "GEMINI_API_KEY": "test-key",
+            "GEMINI_MODEL": "first,second,third",
+        }):
+            with mock.patch.object(support.time, "monotonic", side_effect=[100.0, 100.0, 119.0]):
+                with mock.patch.object(support, "_post_with_retry", side_effect=support._TryNextModel("slow")) as post:
+                    with self.assertRaisesRegex(RuntimeError, "overall timeout"):
+                        support.call_gemini("prompt", [], "question")
+        self.assertEqual(post.call_count, 1)
+        self.assertEqual(post.call_args.kwargs["deadline"], 100.0 + support.OVERALL_TIMEOUT_SECONDS)
+
     def test_rate_limit_and_validation(self):
         self.assertEqual(self.ask({"message": ""})[0], 422)
         with mock.patch.object(support, "call_gemini", return_value="ok"):

@@ -33,8 +33,9 @@ from pydantic import BaseModel, Field
 logger = logging.getLogger("uvicorn.error")
 
 GEMINI_URL = "https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent"
-REQUEST_TIMEOUT_SECONDS = 12  # per model, so backups still fit in one chat reply
-RETRY_DELAYS_SECONDS = (1.5,)  # wait before retrying a temporary 503 from Gemini
+REQUEST_TIMEOUT_SECONDS = 8  # one slow model should not hold the chat for the old 12-second limit
+OVERALL_TIMEOUT_SECONDS = 18  # total budget across every configured model and retry
+RETRY_DELAYS_SECONDS = (0.5,)  # a short retry before moving to a backup model
 # Fast "lite" model first (enough for support questions), then backups used when Google says a model is busy.
 DEFAULT_GEMINI_MODELS = "gemini-3.5-flash-lite,gemini-3.8-flash,gemini-3.1-flash-lite,gemini-3.7-flash"
 RATE_LIMIT_REQUESTS = 15
@@ -158,21 +159,28 @@ class _TryNextModel(Exception):
     """Google answered 'busy' (503), 'quota' (429) or 'no such model' (404): try the backup model."""
 
 
-def _post_with_retry(url: str, body: bytes, api_key: str) -> dict[str, Any]:
-    """POST to Gemini; retry a temporary 503 a few times before giving up on this model."""
+def _post_with_retry(
+    url: str, body: bytes, api_key: str, *, deadline: float
+) -> dict[str, Any]:
+    """POST to Gemini with a timeout bounded by the shared request deadline."""
     request = urllib.request.Request(
         url, data=body, headers={"Content-Type": "application/json", "x-goog-api-key": api_key}, method="POST"
     )
     for attempt in range(1 + len(RETRY_DELAYS_SECONDS)):
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            raise _TryNextModel("overall timeout reached")
         try:
-            with urllib.request.urlopen(request, timeout=REQUEST_TIMEOUT_SECONDS) as response:
+            with urllib.request.urlopen(request, timeout=min(REQUEST_TIMEOUT_SECONDS, remaining)) as response:
                 return json.loads(response.read().decode("utf-8"))
         except urllib.error.HTTPError as exc:
             if exc.code == 503 and attempt < len(RETRY_DELAYS_SECONDS):
-                time.sleep(RETRY_DELAYS_SECONDS[attempt])
-                continue
+                delay = RETRY_DELAYS_SECONDS[attempt]
+                if deadline - time.monotonic() > delay:
+                    time.sleep(delay)
+                    continue
             # Google explains the problem (bad key, wrong model, quota) in the response body.
-            detail = exc.read().decode("utf-8", "replace")[:200]
+            detail = exc.read(200).decode("utf-8", "replace")
             if exc.code in (404, 429, 503):
                 raise _TryNextModel(f"HTTP {exc.code}: {detail}") from exc
             raise RuntimeError(f"Gemini HTTP {exc.code}: {detail}") from exc
@@ -209,9 +217,13 @@ def call_gemini(system_prompt: str, history: list[ChatTurn], message: str) -> st
         }
     ).encode("utf-8")
     last_error = "no Gemini model configured"
+    deadline = time.monotonic() + OVERALL_TIMEOUT_SECONDS
     for model in models:
+        if deadline - time.monotonic() <= 0:
+            last_error = "overall timeout reached"
+            raise RuntimeError(f"Gemini unavailable ({last_error})")
         try:
-            data = _post_with_retry(GEMINI_URL.format(model=model), body, api_key)
+            data = _post_with_retry(GEMINI_URL.format(model=model), body, api_key, deadline=deadline)
         except _TryNextModel as exc:
             logger.info("Gemini model %s skipped: %s", model, str(exc)[:120])
             last_error = f"{model}: {exc}"
@@ -277,6 +289,8 @@ def build_support_router(current_user_dependency: Callable[..., Any]) -> APIRout
     """Create the router with the 'current user' check of the active mode (SQLite or PostgreSQL)."""
     router = APIRouter(prefix="/api/support", tags=["support"])
 
+    # Keep this route synchronous: FastAPI runs urllib and retry sleeps in its
+    # worker pool instead of blocking the async event loop.
     @router.post("/chat", response_model=SupportReply)
     def support_chat(payload: SupportRequest, user: Any = Depends(current_user_dependency)) -> SupportReply:
         check_rate_limit(int(user.id))
