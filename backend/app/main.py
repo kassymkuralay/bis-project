@@ -12,7 +12,8 @@ from app import models
 from app.admin_overview import router as admin_overview_router
 from app.payments import refund_booking_payment, router as payments_router
 from app.notifications import notify, notify_class_change, router as notifications_router
-from app.auth import CurrentUser, DbSession, read_token, require_roles
+from app.support import build_support_router
+from app.auth import CurrentUser, DbSession, get_current_user, read_token, require_roles
 from app.config import CORS_ORIGINS
 from app.database import Base, engine
 from app.models import Booking, GymClass, RevokedToken, Trainer, User
@@ -619,11 +620,13 @@ def delete_user(user_id: int, db: DbSession, admin: Admins) -> None:
 
 
 if engine.dialect.name == "postgresql":
-    from app.postgres_api import router as postgres_router
+    from app.postgres_api import get_current_pg_user, router as postgres_router
 
     app.include_router(postgres_router)
+    app.include_router(build_support_router(get_current_pg_user))  # AI support (Week 13)
 else:
     app.include_router(legacy_router)
     app.include_router(admin_overview_router)
     app.include_router(payments_router)
     app.include_router(notifications_router)
+    app.include_router(build_support_router(get_current_user))  # AI support (Week 13)

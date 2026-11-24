@@ -13,6 +13,7 @@ import { canAccessPageForRole } from "./roleAccess";
 import { trainerNavigationPages } from "./trainerAttendance";
 import MemberPaymentsPage from "./MemberPaymentsPage";
 import NotificationsPanel, { NotificationToast, notificationsTitle, useUnreadNotifications } from "./NotificationsPanel";
+import SupportChat from "./SupportChat";
 const ClassesPage = lazy(() => import("./ClassesPage"));
 const ClassDetailsModal = lazy(() => import("./ClassDetailsModal"));
 const CheckoutPage = lazy(() => import("./CheckoutPage"));
@@ -1622,6 +1623,8 @@ function App() {
         )}
 
         <NotificationToast token={user ? token : ""} userId={user?.id ?? 0} language={language} page={page} unread={unreadNotifications} onOpen={() => navigateToPage("notifications")} />
+
+        {user && token && <SupportChat token={token} language={language} classes={classes} bookings={bookings} />}
 
         {page === "notifications" && user && token && (
           <NotificationsPanel token={token} language={language} onChange={refreshUnreadNotifications} />
