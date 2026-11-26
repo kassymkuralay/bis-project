@@ -68,6 +68,8 @@ export interface Booking {
   status: string;
   created_at: string | null;
   gym_class: GymClass;
+  booking_type?: "single_session" | "membership" | "free";
+  membership_name?: string | null;
 }
 
 export interface BookingHistoryItem extends Booking {
@@ -78,7 +80,7 @@ export interface BookingHistoryItem extends Booking {
 export type PaymentMethod = "card" | "kaspi" | "cash";
 export type DemoPaymentBrand = "Visa";
 export type PaymentChoice = number | "apple_pay";
-export type PaymentStatus = "unpaid" | "free" | "pending" | "paid" | "failed" | "refunded";
+export type PaymentStatus = "unpaid" | "free" | "included" | "pending" | "paid" | "failed" | "refunded";
 
 /** GET /api/me/payments - one active booking with its payment state */
 export interface MyBookingPayment {
@@ -90,6 +92,8 @@ export interface MyBookingPayment {
   price: string; // Decimal from the backend arrives as a string, e.g. "3000.00"
   payment_status: PaymentStatus;
   paid_at: string | null;
+  booking_type?: "single_session" | "membership" | "free";
+  membership_name?: string | null;
 }
 
 /** POST /api/payments and GET /api/admin/payments */
@@ -228,7 +232,7 @@ export interface AdminBookingRecord {
   trainer: string;
 }
 
-export type NotificationKind = "booking_confirmed" | "booking_cancelled" | "payment_confirmed" | "class_changed" | "other";
+export type NotificationKind = "booking_confirmed" | "booking_cancelled" | "payment_confirmed" | "payment_refunded" | "payment_failed" | "class_changed" | "membership_purchased" | "membership_upgraded" | "membership_downgrade_scheduled" | "membership_plan_change_cancelled" | "membership_renewed" | "membership_cancelled" | "membership_reactivated" | "membership_expiration_reminder" | "membership_expired" | "membership_plan_change_applied" | "other";
 
 export interface AppNotification {
   id: number;
@@ -335,6 +339,57 @@ export interface Membership {
   end_date: string | null;
   status: "pending" | "active" | "expired" | "cancelled";
   payment_id: number | null;
+  description?: string | null;
+  cancel_at_period_end?: boolean;
+  days_remaining?: number;
+  lifecycle_available?: boolean;
+  scheduled_plan_id?: number | null;
+  scheduled_plan_name?: string | null;
+  scheduled_plan_description?: string | null;
+  scheduled_duration_months?: number | null;
+  scheduled_access_scope?: MembershipScope | null;
+  scheduled_branch_id?: number | null;
+  scheduled_branch_name?: string | null;
+  scheduled_effective_on?: string | null;
+  scheduled_payment_id?: number | null;
+}
+
+export type MembershipEventType = "purchased" | "upgraded" | "downgrade_scheduled" | "plan_change_cancelled" | "renewed" | "cancelled" | "reactivated" | "expiration_reminder" | "expired" | "plan_change_applied";
+export interface MembershipHistoryItem {
+  id: number;
+  event_type: MembershipEventType;
+  plan_name: string;
+  amount: string | number;
+  payment_method: string | null;
+  payment_status: string | null;
+  effective_on: string | null;
+  created_at: string | null;
+  currency: string;
+}
+export interface MembershipChangePreview {
+  membership_id: number;
+  current_plan_name: string;
+  target_plan_id: number;
+  target_plan_name: string;
+  target_price: string | number;
+  target_duration_months: number;
+  target_description: string | null;
+  target_access_scope: MembershipScope;
+  target_branch_id: number | null;
+  target_branch_name: string | null;
+  change_type: "upgrade" | "downgrade";
+  amount: string | number;
+  currency: string;
+  effective_on: string;
+  remaining_days: number;
+}
+export interface MembershipActionResult {
+  membership_id: number;
+  action: "purchased" | "upgraded" | "downgrade_scheduled" | "renewed";
+  payment_id: number | null;
+  amount: string | number;
+  effective_on: string;
+  activated: boolean;
 }
 
 export interface SavedPaymentMethod {

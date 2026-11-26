@@ -15,7 +15,7 @@ import re
 import secrets
 import calendar
 from datetime import date, datetime, timedelta, timezone
-from decimal import Decimal
+from decimal import Decimal, ROUND_HALF_UP
 from email.message import EmailMessage
 from typing import Annotated, Any, Literal
 from uuid import uuid4
@@ -48,7 +48,11 @@ from app.postgres_models import (
     PgMemberConsent,
     PgMemberProfileDetails,
     PgMembership,
+    PgMembershipBookingEvent,
     PgMembershipBookingUsage,
+    PgMembershipCancellationState,
+    PgMembershipEvent,
+    PgMembershipPlanChange,
     PgMembershipPlan,
     PgNotification,
     PgPayment,
@@ -93,7 +97,12 @@ from app.schemas import (
     LoginInput,
     MembershipCheckoutInput,
     MembershipCheckoutOut,
+    MembershipActionOut,
+    MembershipChangePreviewOut,
+    MembershipHistoryOut,
     MembershipOut,
+    MembershipOperationInput,
+    MembershipPlanChangeInput,
     MembershipPlanCreate,
     MembershipPlanOut,
     MembershipPlanUpdate,
@@ -196,6 +205,8 @@ class MyBookingPaymentCompat(BaseModel):
     price: Decimal
     payment_status: str
     paid_at: datetime | None = None
+    booking_type: Literal["single_session", "membership", "free"] = "single_session"
+    membership_name: str | None = None
 
 
 class ClassOccupancyCompat(BaseModel):
@@ -341,21 +352,81 @@ def _branch_out(item: PgBranch) -> BranchOut:
     )
 
 
+MEMBERSHIP_LIFECYCLE_TABLES = (
+    "membership_cancellation_state", "membership_plan_changes", "membership_events",
+    "membership_booking_event_links",
+)
+
+
+def _membership_lifecycle_available(db: Session) -> bool:
+    return all(_table_exists(db, name) for name in MEMBERSHIP_LIFECYCLE_TABLES)
+
+
 def _membership_out(
-    item: PgMembership, plan: PgMembershipPlan | None, branch: PgBranch | None
+    item: PgMembership,
+    plan: PgMembershipPlan | None,
+    branch: PgBranch | None,
+    *,
+    cancel_at_period_end: bool = False,
+    scheduled: tuple[PgMembershipPlanChange, PgMembershipPlan, PgBranch | None] | None = None,
+    lifecycle_available: bool = False,
+    today: date | None = None,
 ) -> MembershipOut:
+    current_day = today or date.today()
     status_value = item.status
-    if status_value == "active" and item.end_date and item.end_date < date.today():
+    if status_value == "active" and item.end_date and item.end_date < current_day:
         status_value = "expired"
     if plan is None:
         raise HTTPException(status_code=409, detail="Membership plan information is unavailable.")
+    remaining_days = (
+        max(0, (item.end_date - current_day).days + 1)
+        if status_value == "active" and item.end_date else 0
+    )
+    scheduled_change, scheduled_plan, scheduled_branch = scheduled or (None, None, None)
     return MembershipOut(
         id=item.id, plan_id=plan.id, plan_name=plan.name, price=plan.price,
         duration_months=plan.duration_months, access_scope=item.access_scope,
         branch_id=item.branch_id, branch_name=branch.name if branch else None,
         start_date=item.start_date, end_date=item.end_date, status=status_value,
         payment_id=item.payment_id,
+        description=plan.description,
+        cancel_at_period_end=cancel_at_period_end,
+        days_remaining=remaining_days,
+        lifecycle_available=lifecycle_available,
+        scheduled_plan_id=scheduled_plan.id if scheduled_plan else None,
+        scheduled_plan_name=scheduled_plan.name if scheduled_plan else None,
+        scheduled_plan_description=scheduled_plan.description if scheduled_plan else None,
+        scheduled_duration_months=scheduled_plan.duration_months if scheduled_plan else None,
+        scheduled_access_scope=scheduled_change.target_access_scope if scheduled_change else None,
+        scheduled_branch_id=scheduled_change.target_branch_id if scheduled_change else None,
+        scheduled_branch_name=scheduled_branch.name if scheduled_branch else None,
+        scheduled_effective_on=scheduled_change.effective_on if scheduled_change else None,
+        scheduled_payment_id=scheduled_change.payment_id if scheduled_change else None,
     )
+
+
+def _membership_extras(
+    db: Session, memberships: list[PgMembership]
+) -> tuple[set[int], dict[int, tuple[PgMembershipPlanChange, PgMembershipPlan, PgBranch | None]]]:
+    ids = [item.id for item in memberships]
+    if not ids or not _membership_lifecycle_available(db):
+        return set(), {}
+    cancelled = set(db.scalars(
+        select(PgMembershipCancellationState.membership_id).where(
+            PgMembershipCancellationState.membership_id.in_(ids),
+            PgMembershipCancellationState.cancel_at_period_end.is_(True),
+        )
+    ).all())
+    rows = db.execute(
+        select(PgMembershipPlanChange, PgMembershipPlan, PgBranch)
+        .join(PgMembershipPlan, PgMembershipPlan.id == PgMembershipPlanChange.target_plan_id)
+        .outerjoin(PgBranch, PgBranch.id == PgMembershipPlanChange.target_branch_id)
+        .where(
+            PgMembershipPlanChange.membership_id.in_(ids),
+            PgMembershipPlanChange.status == "scheduled",
+        )
+    ).all()
+    return cancelled, {change.membership_id: (change, plan, branch) for change, plan, branch in rows}
 
 
 def _add_months(value: date, months: int) -> date:
@@ -364,6 +435,395 @@ def _add_months(value: date, months: int) -> date:
     month = month_index % 12 + 1
     day = min(value.day, calendar.monthrange(year, month)[1])
     return date(year, month, day)
+
+
+def _record_membership_event(
+    db: Session,
+    membership: PgMembership,
+    event_type: str,
+    *,
+    plan: PgMembershipPlan | None = None,
+    amount: Decimal = Decimal("0"),
+    payment: PgPayment | None = None,
+    plan_change: PgMembershipPlanChange | None = None,
+    effective_on: date | None = None,
+    event_key: str,
+) -> PgMembershipEvent:
+    _require_table(db, "membership_events")
+    existing = db.scalar(select(PgMembershipEvent).where(PgMembershipEvent.event_key == event_key))
+    if existing is not None:
+        return existing
+    selected_plan = plan or db.get(
+        PgMembershipPlan,
+        plan_change.target_plan_id if plan_change is not None else membership.plan_id,
+    )
+    if selected_plan is None:
+        raise HTTPException(status_code=409, detail="Membership plan information is unavailable.")
+    event = PgMembershipEvent(
+        membership_id=membership.id,
+        event_type=event_type,
+        plan_id=selected_plan.id,
+        plan_name=selected_plan.name,
+        access_scope=plan_change.target_access_scope if plan_change is not None else membership.access_scope,
+        branch_id=plan_change.target_branch_id if plan_change is not None else membership.branch_id,
+        amount=amount,
+        payment_id=payment.id if payment else None,
+        effective_on=effective_on,
+        event_key=event_key[:120],
+        created_at=_naive_utc(datetime.now(timezone.utc)),
+    )
+    db.add(event)
+    member = db.get(PgMember, membership.member_id)
+    notification_kind = {
+        "purchased": "membership_purchased",
+        "upgraded": "membership_upgraded",
+        "downgrade_scheduled": "membership_downgrade_scheduled",
+        "plan_change_cancelled": "membership_plan_change_cancelled",
+        "renewed": "membership_renewed",
+        "cancelled": "membership_cancelled",
+        "reactivated": "membership_reactivated",
+        "expiration_reminder": "membership_expiration_reminder",
+        "expired": "membership_expired",
+        "plan_change_applied": "membership_plan_change_applied",
+    }[event_type]
+    if member is not None:
+        _write_notification(db, member.user_id, notification_kind, amount=amount if amount > 0 else None)
+    return event
+
+
+def _membership_cancelled(db: Session, membership_id: int) -> bool:
+    if not _table_exists(db, "membership_cancellation_state"):
+        return False
+    state = db.get(PgMembershipCancellationState, membership_id)
+    return bool(state and state.cancel_at_period_end)
+
+
+def _has_scheduled_membership_change(db: Session, membership_id: int) -> bool:
+    if not _table_exists(db, "membership_plan_changes"):
+        return False
+    return db.scalar(select(PgMembershipPlanChange.id).where(
+        PgMembershipPlanChange.membership_id == membership_id,
+        PgMembershipPlanChange.status == "scheduled",
+    ).limit(1)) is not None
+
+
+def _apply_due_membership_changes(db: Session, member_id: int, today: date) -> bool:
+    if not _table_exists(db, "membership_plan_changes"):
+        return False
+    due = db.scalars(
+        select(PgMembershipPlanChange)
+        .join(PgMembership, PgMembership.id == PgMembershipPlanChange.membership_id)
+        .where(
+            PgMembership.member_id == member_id,
+            PgMembershipPlanChange.status == "scheduled",
+            PgMembershipPlanChange.effective_on <= today,
+        )
+        .order_by(PgMembershipPlanChange.id)
+        .with_for_update()
+    ).all()
+    changed = False
+    for item in due:
+        membership = db.get(PgMembership, item.membership_id, with_for_update=True)
+        target = db.get(PgMembershipPlan, item.target_plan_id)
+        payment = db.get(PgPayment, item.payment_id)
+        if membership is None or target is None:
+            # Keep the scheduled record visible for support review instead of
+            # applying a plan whose payment or target has become inconsistent.
+            continue
+        if item.payment_id is not None and (payment is None or _payment_status(payment.status) != "paid"):
+            continue
+        if item.payment_id is None and target.price > 0:
+            continue
+        membership.plan_id = target.id
+        membership.access_scope = item.target_access_scope
+        membership.branch_id = item.target_branch_id
+        membership.start_date = item.effective_on
+        membership.end_date = _add_months(item.effective_on, target.duration_months)
+        membership.status = "active"
+        membership.payment_id = payment.id if payment is not None else None
+        item.status = "applied"
+        item.updated_at = _naive_utc(datetime.now(timezone.utc))
+        state = db.get(PgMembershipCancellationState, membership.id)
+        if state is not None:
+            state.cancel_at_period_end = False
+            state.updated_at = _naive_utc(datetime.now(timezone.utc))
+        _record_membership_event(
+            db, membership, "plan_change_applied", plan=target, amount=Decimal("0"),
+            payment=payment, effective_on=item.effective_on,
+            event_key=f"plan-apply:{item.id}",
+        )
+        changed = True
+    return changed
+
+
+def _refresh_membership_lifecycle(db: Session, member_id: int, today: date | None = None) -> bool:
+    """Apply due paid changes and emit one-time expiry notices without a worker service."""
+    if not _membership_lifecycle_available(db):
+        return False
+    current_day = today or date.today()
+    changed = _apply_due_membership_changes(db, member_id, current_day)
+    active = db.scalars(
+        select(PgMembership).where(
+            PgMembership.member_id == member_id,
+            PgMembership.status == "active",
+        ).order_by(PgMembership.id).with_for_update()
+    ).all()
+    for membership in active:
+        if membership.end_date is None:
+            continue
+        plan = db.get(PgMembershipPlan, membership.plan_id)
+        if membership.end_date < current_day:
+            membership.status = "expired"
+            _record_membership_event(
+                db, membership, "expired", plan=plan, effective_on=membership.end_date,
+                event_key=f"membership-expired:{membership.id}:{membership.end_date.isoformat()}",
+            )
+            changed = True
+        elif 0 <= (membership.end_date - current_day).days <= 7:
+            reminder_key = f"membership-reminder:{membership.id}:{membership.end_date.isoformat()}"
+            existing = db.scalar(select(PgMembershipEvent.id).where(PgMembershipEvent.event_key == reminder_key))
+            if existing is None:
+                _record_membership_event(
+                    db, membership, "expiration_reminder", plan=plan,
+                    effective_on=membership.end_date, event_key=reminder_key,
+                )
+                changed = True
+    if changed:
+        db.commit()
+    return changed
+
+
+def _membership_for_member(
+    db: Session, membership_id: int, member_id: int, *, lock: bool = True
+) -> PgMembership:
+    statement = select(PgMembership).where(
+        PgMembership.id == membership_id,
+        PgMembership.member_id == member_id,
+    )
+    if lock:
+        statement = statement.with_for_update()
+    membership = db.scalar(statement)
+    if membership is None:
+        # Keep another member's membership indistinguishable from a missing ID.
+        raise HTTPException(status_code=404, detail="This membership could not be found.")
+    return membership
+
+
+def _membership_view(db: Session, membership: PgMembership) -> MembershipOut:
+    plan = db.get(PgMembershipPlan, membership.plan_id)
+    branch = db.get(PgBranch, membership.branch_id) if membership.branch_id else None
+    scheduled = None
+    if _membership_lifecycle_available(db):
+        row = db.execute(
+            select(PgMembershipPlanChange, PgMembershipPlan, PgBranch)
+            .join(PgMembershipPlan, PgMembershipPlan.id == PgMembershipPlanChange.target_plan_id)
+            .outerjoin(PgBranch, PgBranch.id == PgMembershipPlanChange.target_branch_id)
+            .where(
+                PgMembershipPlanChange.membership_id == membership.id,
+                PgMembershipPlanChange.status == "scheduled",
+            )
+        ).first()
+        scheduled = row
+    return _membership_out(
+        membership, plan, branch,
+        cancel_at_period_end=_membership_cancelled(db, membership.id),
+        scheduled=scheduled,
+        lifecycle_available=_membership_lifecycle_available(db),
+    )
+
+
+def _set_membership_cancellation(
+    db: Session, membership_id: int, cancel_at_period_end: bool
+) -> None:
+    table = PgMembershipCancellationState.__table__
+    insert = pg_insert if db.get_bind().dialect.name == "postgresql" else sqlite_insert
+    now = _naive_utc(datetime.now(timezone.utc))
+    db.execute(
+        insert(table)
+        .values(
+            membership_id=membership_id,
+            cancel_at_period_end=cancel_at_period_end,
+            updated_at=now,
+        )
+        .on_conflict_do_update(
+            index_elements=[table.c.membership_id],
+            set_={"cancel_at_period_end": cancel_at_period_end, "updated_at": now},
+        )
+    )
+
+
+def _membership_covers_class_date(
+    db: Session, membership: PgMembership, class_day: date, branch_id: int | None
+) -> tuple[bool, PgMembershipPlan | None]:
+    """Check paid-date coverage, including a paid scheduled next-period plan."""
+    access = _membership_access_for_date(db, membership, class_day)
+    if access is None:
+        return False, None
+    plan, access_scope, access_branch_id = access
+    return (
+        access_scope == "all_branches" or (access_scope == "single_branch" and access_branch_id == branch_id),
+        plan,
+    )
+
+
+def _membership_access_for_date(
+    db: Session, membership: PgMembership, class_day: date
+) -> tuple[PgMembershipPlan, str, int | None] | None:
+    """Return the paid plan whose date range covers the class, if any."""
+    if membership.status != "active":
+        return None
+    if membership.start_date and membership.end_date and membership.start_date <= class_day <= membership.end_date:
+        plan = db.get(PgMembershipPlan, membership.plan_id)
+        if plan:
+            return plan, membership.access_scope, membership.branch_id
+    if _table_exists(db, "membership_plan_changes"):
+        scheduled = db.scalar(
+            select(PgMembershipPlanChange).where(
+                PgMembershipPlanChange.membership_id == membership.id,
+                PgMembershipPlanChange.status == "scheduled",
+                PgMembershipPlanChange.effective_on <= class_day,
+            ).order_by(PgMembershipPlanChange.effective_on.desc()).limit(1)
+        )
+        if scheduled:
+            plan = db.get(PgMembershipPlan, scheduled.target_plan_id)
+            period_end = _add_months(scheduled.effective_on, plan.duration_months) if plan else None
+            if plan and period_end and scheduled.effective_on <= class_day <= period_end:
+                return plan, scheduled.target_access_scope, scheduled.target_branch_id
+    return None
+
+
+def _eligible_member_membership(
+    db: Session, member_id: int, class_day: date, branch_id: int | None
+) -> tuple[PgMembership, PgMembershipPlan] | None:
+    items = db.scalars(
+        select(PgMembership).where(
+            PgMembership.member_id == member_id,
+            PgMembership.status == "active",
+        ).order_by(PgMembership.id.desc()).with_for_update()
+    ).all()
+    for item in items:
+        covered, plan = _membership_covers_class_date(db, item, class_day, branch_id)
+        if covered and plan is not None:
+            return item, plan
+    return None
+
+
+def _membership_target(
+    db: Session, plan_id: int, branch_id: int | None
+) -> tuple[PgMembershipPlan, int | None, PgBranch | None]:
+    plan = db.get(PgMembershipPlan, plan_id)
+    if plan is None or not plan.is_active:
+        raise HTTPException(status_code=404, detail="This membership plan is unavailable.")
+    if plan.access_scope == "single_branch":
+        branch = db.get(PgBranch, branch_id) if branch_id else None
+        if branch is None or not branch.is_active:
+            raise HTTPException(status_code=422, detail="Select an active branch for this membership.")
+        return plan, branch.id, branch
+    return plan, None, None
+
+
+def _membership_remaining_term_months(
+    db: Session, membership: PgMembership, current_plan: PgMembershipPlan, today: date
+) -> Decimal:
+    """Estimate the paid term remaining, including early manual renewals.
+
+    Lifecycle events preserve each purchased period. Use them when present so
+    an early renewal is not mistaken for part of the original single term.
+    Older memberships without those events fall back to their stored date span.
+    """
+    if membership.end_date is None or membership.end_date < today:
+        return Decimal("0")
+    remaining_days = Decimal((membership.end_date - today).days + 1)
+    if _table_exists(db, "membership_events"):
+        period_query = (
+            select(PgMembershipEvent.effective_on, PgMembershipPlan.duration_months)
+            .join(PgMembershipPlan, PgMembershipPlan.id == PgMembershipEvent.plan_id)
+            .where(
+                PgMembershipEvent.membership_id == membership.id,
+                PgMembershipEvent.event_type.in_(("purchased", "renewed", "plan_change_applied")),
+                PgMembershipEvent.effective_on.is_not(None),
+            )
+            .order_by(PgMembershipEvent.effective_on, PgMembershipEvent.id)
+        )
+        if membership.start_date is not None:
+            period_query = period_query.where(PgMembershipEvent.effective_on >= membership.start_date)
+        periods = db.execute(period_query).all()
+        paid_months = Decimal("0")
+        covered_days = 0
+        for period_start, duration_months in periods:
+            if period_start is None or period_start > membership.end_date:
+                continue
+            period_end = min(_add_months(period_start, duration_months), membership.end_date)
+            overlap_start = max(period_start, today)
+            if overlap_start > period_end:
+                continue
+            full_period_days = max(1, (_add_months(period_start, duration_months) - period_start).days + 1)
+            period_days = (period_end - overlap_start).days + 1
+            paid_months += Decimal(duration_months) * Decimal(period_days) / Decimal(full_period_days)
+            covered_days += period_days
+        if covered_days >= int(remaining_days) and paid_months > 0:
+            return paid_months
+
+    if membership.start_date is None:
+        normal_period_days = max(1, (_add_months(today, current_plan.duration_months) - today).days + 1)
+        return remaining_days * Decimal(current_plan.duration_months) / Decimal(normal_period_days)
+
+    total_days = max(1, (membership.end_date - membership.start_date).days + 1)
+    normal_period_days = max(
+        1,
+        (_add_months(membership.start_date, current_plan.duration_months) - membership.start_date).days + 1,
+    )
+    estimated_periods = max(
+        1,
+        int((Decimal(total_days) / Decimal(normal_period_days)).quantize(Decimal("1"), rounding=ROUND_HALF_UP)),
+    )
+    total_months = Decimal(current_plan.duration_months * estimated_periods)
+    return remaining_days * total_months / Decimal(total_days)
+
+
+def _membership_change_preview(
+    membership: PgMembership,
+    current_plan: PgMembershipPlan,
+    target_plan: PgMembershipPlan,
+    target_branch_id: int | None,
+    target_branch: PgBranch | None,
+    today: date,
+    remaining_term_months: Decimal | None = None,
+) -> MembershipChangePreviewOut:
+    if membership.status != "active" or membership.start_date is None or membership.end_date is None or membership.end_date < today:
+        raise HTTPException(status_code=409, detail="Only a current, unexpired membership can change plans.")
+    remaining_days = (membership.end_date - today).days + 1
+    total_days = max(1, (membership.end_date - membership.start_date).days + 1)
+    current_monthly = current_plan.price / Decimal(current_plan.duration_months)
+    target_monthly = target_plan.price / Decimal(target_plan.duration_months)
+    expands_access = current_plan.access_scope == "single_branch" and target_plan.access_scope == "all_branches"
+    change_type = "upgrade" if target_monthly > current_monthly or expands_access else "downgrade"
+    effective_on = today if change_type == "upgrade" else membership.end_date + timedelta(days=1)
+    if change_type == "upgrade":
+        term_months = remaining_term_months if remaining_term_months is not None else (
+            Decimal(remaining_days) * Decimal(current_plan.duration_months) / Decimal(total_days)
+        )
+        amount = max(Decimal("0"), target_monthly - current_monthly) * term_months
+        amount = amount.quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
+    else:
+        # The new period is charged now, then begins after the current paid term.
+        amount = target_plan.price
+    return MembershipChangePreviewOut(
+        membership_id=membership.id,
+        current_plan_name=current_plan.name,
+        target_plan_id=target_plan.id,
+        target_plan_name=target_plan.name,
+        target_price=target_plan.price,
+        target_duration_months=target_plan.duration_months,
+        target_description=target_plan.description,
+        target_access_scope=target_plan.access_scope,
+        target_branch_id=target_branch_id,
+        target_branch_name=target_branch.name if target_branch else None,
+        change_type=change_type,
+        amount=amount,
+        effective_on=effective_on,
+        remaining_days=remaining_days,
+    )
 
 
 def _send_password_reset_email(email: str, raw_token: str) -> None:
@@ -534,7 +994,54 @@ def _booking_out(item: PgBooking) -> BookingOut:
         status=_booking_status(item.status),
         created_at=None,
         gym_class=_class_out(item.gym_class),
+        booking_type=getattr(
+            item, "_booking_type",
+            "free" if item.gym_class.price is None or item.gym_class.price <= 0 else "single_session",
+        ),
+        membership_name=getattr(item, "_membership_name", None),
     )
+
+
+def _attach_booking_payment_context(db: Session, bookings: list[PgBooking]) -> None:
+    if not bookings or not _table_exists(db, "membership_booking_usage"):
+        return
+    rows = db.execute(
+        select(PgMembershipBookingUsage.booking_id, PgMembershipPlan.name)
+        .join(PgMembership, PgMembership.id == PgMembershipBookingUsage.membership_id)
+        .join(PgMembershipPlan, PgMembershipPlan.id == PgMembership.plan_id)
+        .where(PgMembershipBookingUsage.booking_id.in_([item.id for item in bookings]))
+    ).all()
+    covered = {booking_id: name for booking_id, name in rows}
+    snapshots: dict[int, str | None] = {}
+    covered_ids = list(covered)
+    if covered_ids and _table_exists(db, "membership_booking_event_links") and _table_exists(db, "booking_events"):
+        snapshot_rows = db.execute(
+            select(PgBookingEvent.booking_id, PgMembershipBookingEvent.plan_name)
+            .join(PgMembershipBookingEvent, PgMembershipBookingEvent.event_id == PgBookingEvent.id)
+            .where(
+                PgBookingEvent.booking_id.in_(covered_ids),
+                func.lower(func.trim(PgBookingEvent.status)).in_(ACTIVE_BOOKING_VALUES),
+            )
+            .order_by(
+                PgBookingEvent.booking_id,
+                PgBookingEvent.occurred_at.desc().nullslast(),
+                PgBookingEvent.id.desc(),
+            )
+        ).all()
+        for booking_id, plan_name in snapshot_rows:
+            snapshots.setdefault(booking_id, plan_name)
+    for booking in bookings:
+        membership_name = snapshots.get(booking.id, covered.get(booking.id))
+        is_membership_booking = booking.id in covered
+        setattr(booking, "_booking_type", "membership" if is_membership_booking else (
+            "free" if booking.gym_class.price is None or booking.gym_class.price <= 0 else "single_session"
+        ))
+        if booking.id in covered and booking.id in snapshots and snapshots[booking.id] is None:
+            # The migration links older covered bookings without inventing the
+            # historical plan name. Keep the booking type while leaving its
+            # unprovable plan label blank.
+            membership_name = None
+        setattr(booking, "_membership_name", membership_name)
 
 
 def _record_booking_event(db: Session, booking: PgBooking, status_value: str) -> None:
@@ -543,16 +1050,45 @@ def _record_booking_event(db: Session, booking: PgBooking, status_value: str) ->
     # on the existing schema in the meantime.
     if not _table_exists(db, "booking_events"):
         return
-    db.add(
-        PgBookingEvent(
-            event_key=f"api-{uuid4().hex}",
-            booking_id=booking.id,
-            member_id=booking.member_id,
-            class_id=booking.gym_class_id,
-            status=status_value,
-            occurred_at=datetime.now(timezone.utc),
-        )
+    event = PgBookingEvent(
+        event_key=f"api-{uuid4().hex}",
+        booking_id=booking.id,
+        member_id=booking.member_id,
+        class_id=booking.gym_class_id,
+        status=status_value,
+        occurred_at=datetime.now(timezone.utc),
     )
+    db.add(event)
+    if _table_exists(db, "membership_booking_event_links") and _table_exists(db, "membership_booking_usage"):
+        db.flush()
+        membership_id = db.scalar(
+            select(PgMembershipBookingUsage.membership_id).where(
+                PgMembershipBookingUsage.booking_id == booking.id
+            )
+        )
+        if membership_id is not None:
+            membership = db.get(PgMembership, membership_id)
+            plan_name = None
+            if status_value == "cancelled":
+                previous_confirmed = db.execute(
+                    select(PgMembershipBookingEvent.plan_name)
+                    .join(PgBookingEvent, PgBookingEvent.id == PgMembershipBookingEvent.event_id)
+                    .where(
+                        PgBookingEvent.booking_id == booking.id,
+                        func.lower(func.trim(PgBookingEvent.status)).in_(ACTIVE_BOOKING_VALUES),
+                        PgMembershipBookingEvent.plan_name.is_not(None),
+                    )
+                    .order_by(PgBookingEvent.occurred_at.desc().nullslast(), PgBookingEvent.id.desc())
+                    .limit(1)
+                ).scalar_one_or_none()
+                plan_name = previous_confirmed
+            else:
+                plan = db.get(PgMembershipPlan, membership.plan_id) if membership else None
+                plan_name = plan.name if plan else None
+            db.add(PgMembershipBookingEvent(
+                event_id=event.id, membership_id=membership_id,
+                plan_name=plan_name,
+            ))
 
 
 def _trainer_out(item: PgTrainer) -> TrainerOut:
@@ -636,6 +1172,17 @@ def _payment_related_titles(
             .where(PgMembership.payment_id.in_(payment_ids))
         ).all()
         membership_names.update({payment_id: name for payment_id, name in membership_rows})
+    if _table_exists(db, "membership_events"):
+        event_rows = db.execute(
+            select(PgMembershipEvent.payment_id, PgMembershipEvent.plan_name)
+            .where(
+                PgMembershipEvent.payment_id.in_(payment_ids),
+                PgMembershipEvent.payment_id.is_not(None),
+            )
+            .order_by(PgMembershipEvent.id)
+        ).all()
+        for payment_id, plan_name in event_rows:
+            membership_names[payment_id] = plan_name
     return class_titles, membership_names
 
 
@@ -660,6 +1207,18 @@ def _canonical_notification_kind(value: str | None) -> str:
         "class_changed": "class_changed",
         "schedule_changed": "class_changed",
         "class_updated": "class_changed",
+        "membership_purchased": "membership_purchased",
+        "membership_upgraded": "membership_upgraded",
+        "membership_downgrade_scheduled": "membership_downgrade_scheduled",
+        "membership_plan_change_cancelled": "membership_plan_change_cancelled",
+        "membership_renewed": "membership_renewed",
+        "membership_cancelled": "membership_cancelled",
+        "membership_reactivated": "membership_reactivated",
+        "membership_expiration_reminder": "membership_expiration_reminder",
+        "membership_expired": "membership_expired",
+        "membership_plan_change_applied": "membership_plan_change_applied",
+        "payment_refunded": "payment_refunded",
+        "payment_failed": "payment_failed",
     }
     return aliases.get(normalized, "other")
 
@@ -1446,11 +2005,18 @@ def start_class_booking_checkout(
     """Simulate a class payment and confirm its booking in one transaction."""
     _require_tables(db, "payments", "payment_methods")
     member = _member_required(db, user)
+    _refresh_membership_lifecycle(db, member.id)
     gym_class = _load_class(db, class_id, lock=True)
     if gym_class is None:
         raise HTTPException(status_code=404, detail="This class could not be found.")
+    if _utc(gym_class.starts_at) is None or _utc(gym_class.starts_at) <= datetime.now(timezone.utc):
+        raise HTTPException(status_code=409, detail="This class has already started or has no valid start time.")
     if gym_class.price is None or gym_class.price <= 0:
         raise HTTPException(status_code=409, detail="This class does not require individual payment.")
+    details = _class_metadata(db, class_id)
+    class_day = _utc(gym_class.starts_at).date()
+    if details is not None and _eligible_member_membership(db, member.id, class_day, details.branch_id):
+        raise HTTPException(status_code=409, detail="This class is included in your membership. Book it without payment.")
     method = _selected_payment_label(db, member.id, payload)
     _expire_stale_member_holds(db, member.id, class_id)
     # Any older provider checkout for this same member is no longer usable in
@@ -1473,6 +2039,10 @@ def start_class_booking_checkout(
         db.add(booking)
         db.flush()
     else:
+        if _table_exists(db, "membership_booking_usage"):
+            previous_coverage = db.get(PgMembershipBookingUsage, booking.id)
+            if previous_coverage is not None:
+                db.delete(previous_coverage)
         booking.status = "confirmed"
     payment = _new_demo_payment(member.id, gym_class.price, method, booking.id)
     db.add(payment)
@@ -1565,11 +2135,16 @@ def book_class(
     payload: BookingRequest = Body(default=BookingRequest()),
 ) -> BookingOut:
     member = _member_required(db, user)
+    _refresh_membership_lifecycle(db, member.id)
     gym_class = _load_class(db, class_id, lock=True)
     if gym_class is None:
         raise HTTPException(status_code=404, detail="This class could not be found.")
+    class_start = _utc(gym_class.starts_at)
+    if class_start is None or class_start <= datetime.now(timezone.utc):
+        raise HTTPException(status_code=409, detail="This class has already started or has no valid start time.")
 
     membership: PgMembership | None = None
+    class_details = _class_metadata(db, class_id)
     if payload.membership_id is not None:
         _require_tables(db, "memberships", "membership_plans", "class_details", "membership_booking_usage")
         membership = db.scalar(
@@ -1580,18 +2155,31 @@ def book_class(
         )
         if membership is None:
             raise HTTPException(status_code=404, detail="This membership could not be found.")
-        if membership.status != "active" or membership.start_date is None or membership.end_date is None or not (membership.start_date <= date.today() <= membership.end_date):
-            raise HTTPException(status_code=409, detail="An active, unexpired membership is required.")
-        class_details = _class_metadata(db, class_id)
         if class_details is None:
             raise HTTPException(status_code=409, detail="Class branch or membership plan information is unavailable.")
-        if membership.access_scope == "single_branch" and membership.branch_id != class_details.branch_id:
-            raise HTTPException(status_code=403, detail="This membership does not include the class branch.")
+        covered, _covered_plan = _membership_covers_class_date(
+            db, membership, class_start.date(), class_details.branch_id
+        )
+        if not covered:
+            if membership.status != "active" or membership.start_date is None or membership.end_date is None:
+                raise HTTPException(status_code=409, detail="An active membership covering the class date is required.")
+            if membership.access_scope == "single_branch" and membership.branch_id != class_details.branch_id:
+                raise HTTPException(status_code=403, detail="This membership does not include the class branch.")
+            raise HTTPException(status_code=409, detail="This membership does not cover the scheduled class date.")
         # If this member has an open individual checkout for the same class,
         # release its hold. A later successful provider event will be refunded.
         _release_member_holds(db, member.id, class_id)
-    elif gym_class.price is not None and gym_class.price > 0:
-        raise HTTPException(status_code=409, detail="Use secure checkout before booking this paid class.")
+    else:
+        if class_details is not None and _table_exists(db, "memberships"):
+            eligible = _eligible_member_membership(
+                db, member.id, class_start.date(), class_details.branch_id
+            )
+            if eligible is not None:
+                membership = eligible[0]
+                _require_table(db, "membership_booking_usage")
+                _release_member_holds(db, member.id, class_id)
+        if membership is None and gym_class.price is not None and gym_class.price > 0:
+            raise HTTPException(status_code=409, detail="Use secure checkout before booking this paid class.")
 
     _expire_stale_member_holds(db, member.id, class_id)
 
@@ -1627,6 +2215,10 @@ def book_class(
         booking = PgBooking(member_id=member.id, gym_class_id=class_id, status="confirmed")
         db.add(booking)
     else:
+        if membership is None and _table_exists(db, "membership_booking_usage"):
+            previous_coverage = db.get(PgMembershipBookingUsage, prior.id)
+            if previous_coverage is not None:
+                db.delete(previous_coverage)
         prior.status = "confirmed"
         booking = prior
     if membership is not None:
@@ -1654,6 +2246,7 @@ def book_class(
         raise HTTPException(status_code=409, detail="You already booked this class.") from exc
     db.refresh(booking)
     booking.gym_class = _load_class(db, class_id)
+    _attach_booking_payment_context(db, [booking])
     return _booking_out(booking)
 
 
@@ -1697,7 +2290,9 @@ def cancel_booking(class_id: int, db: DbSession, user: PgCurrentUser) -> None:
     if booking is None:
         raise HTTPException(status_code=404, detail="There is no active booking to cancel.")
     booking.status = "cancelled"
-    _refund_booking_payments(db, booking.id)
+    membership_covered = _table_exists(db, "membership_booking_usage") and db.get(PgMembershipBookingUsage, booking.id) is not None
+    if not membership_covered:
+        _refund_booking_payments(db, booking.id)
     _record_booking_event(db, booking, "cancelled")
     _write_notification(db, user.id, "booking_cancelled", gym_class)
     db.commit()
@@ -1716,6 +2311,7 @@ def my_bookings(db: DbSession, user: PgCurrentUser) -> list[BookingOut]:
     ).unique().all()
     classes_by_id = {item.gym_class.id: item.gym_class for item in rows}
     _attach_class_details(db, list(classes_by_id.values()))
+    _attach_booking_payment_context(db, rows)
     return [_booking_out(item) for item in rows]
 
 
@@ -1997,23 +2593,62 @@ def my_booking_history(db: DbSession, user: PgCurrentUser) -> list[BookingHistor
     classes_by_id = {event.gym_class.id: event.gym_class for event in events}
     classes_by_id.update({item.gym_class.id: item.gym_class for item in old_rows})
     _attach_class_details(db, list(classes_by_id.values()))
+    event_membership: dict[int, tuple[int, str | None]] = {}
+    booking_membership: dict[int, tuple[int, str]] = {}
+    if events and _table_exists(db, "membership_booking_event_links"):
+        event_membership = {
+            event_id: (membership_id, plan_name)
+            for event_id, membership_id, plan_name in db.execute(
+                select(
+                    PgMembershipBookingEvent.event_id,
+                    PgMembershipBookingEvent.membership_id,
+                    PgMembershipBookingEvent.plan_name,
+                ).where(PgMembershipBookingEvent.event_id.in_([item.id for item in events]))
+            ).all()
+        }
+    all_booking_ids = {event.booking_id for event in events} | {item.id for item in old_rows}
+    if all_booking_ids and _table_exists(db, "membership_booking_usage"):
+        booking_membership = {
+            booking_id: (membership_id, plan_name)
+            for booking_id, membership_id, plan_name in db.execute(
+                select(PgMembershipBookingUsage.booking_id, PgMembership.id, PgMembershipPlan.name)
+                .join(PgMembership, PgMembership.id == PgMembershipBookingUsage.membership_id)
+                .join(PgMembershipPlan, PgMembershipPlan.id == PgMembership.plan_id)
+                .where(PgMembershipBookingUsage.booking_id.in_(all_booking_ids))
+            ).all()
+        }
     for event in events:
+        linked = event_membership.get(event.id)
+        usage = booking_membership.get(event.booking_id)
+        # Once a booking has an immutable link, a NULL snapshot means the
+        # original plan name was not recorded. Do not substitute the member's
+        # current plan name and present it as historical fact.
+        membership_name = linked[1] if linked is not None else usage[1] if usage else None
         result.append(BookingHistoryEventOut(
             id=event.id,
             booking_id=event.booking_id,
             status=_booking_status(event.status),
             created_at=_utc(event.occurred_at),
             gym_class=_class_out(event.gym_class),
+            booking_type="membership" if linked or usage else (
+                "free" if event.gym_class.price is None or event.gym_class.price <= 0 else "single_session"
+            ),
+            membership_name=membership_name,
         ))
     for item in old_rows:
         if item.id in known_booking_ids:
             continue
+        usage = booking_membership.get(item.id)
         result.append(BookingHistoryEventOut(
             id=-item.id,
             booking_id=item.id,
             status=_booking_status(item.status),
             created_at=None,
             gym_class=_class_out(item.gym_class),
+            booking_type="membership" if usage else (
+                "free" if item.gym_class.price is None or item.gym_class.price <= 0 else "single_session"
+            ),
+            membership_name=usage[1] if usage else None,
         ))
     return result
 
@@ -2381,6 +3016,7 @@ def update_membership_plan(
 def my_memberships(db: DbSession, user: PgCurrentUser) -> list[MembershipOut]:
     _require_tables(db, "memberships", "membership_plans")
     member = _member_required(db, user)
+    _refresh_membership_lifecycle(db, member.id)
     rows = db.execute(
         select(PgMembership, PgMembershipPlan, PgBranch)
         .outerjoin(PgMembershipPlan, PgMembershipPlan.id == PgMembership.plan_id)
@@ -2388,7 +3024,18 @@ def my_memberships(db: DbSession, user: PgCurrentUser) -> list[MembershipOut]:
         .where(PgMembership.member_id == member.id)
         .order_by(PgMembership.created_at.desc(), PgMembership.id.desc())
     ).all()
-    return [_membership_out(item, plan, branch) for item, plan, branch in rows]
+    memberships = [item for item, _plan, _branch in rows]
+    cancelled, scheduled = _membership_extras(db, memberships)
+    lifecycle_available = _membership_lifecycle_available(db)
+    return [
+        _membership_out(
+            item, plan, branch,
+            cancel_at_period_end=item.id in cancelled,
+            scheduled=scheduled.get(item.id),
+            lifecycle_available=lifecycle_available,
+        )
+        for item, plan, branch in rows
+    ]
 
 
 @router.get("/api/admin/memberships", response_model=list[MembershipOut])
@@ -2408,8 +3055,16 @@ def all_memberships(db: DbSession, _manager: PgManagers) -> list[MembershipOut]:
 def start_membership_checkout(
     plan_id: int, payload: MembershipCheckoutInput, db: DbSession, user: PgCurrentUser
 ) -> MembershipCheckoutOut:
-    _require_tables(db, "memberships", "membership_plans", "branches")
+    _require_tables(
+        db, "memberships", "membership_plans", "branches", "payments",
+        *MEMBERSHIP_LIFECYCLE_TABLES,
+    )
     member = _member_required(db, user)
+    _refresh_membership_lifecycle(db, member.id)
+    # Serialize purchases for this member; the partial unique index is the
+    # database-level backstop if concurrent requests race across connections.
+    member = db.scalar(select(PgMember).where(PgMember.id == member.id).with_for_update())
+    assert member is not None
     plan = db.get(PgMembershipPlan, plan_id)
     if plan is None or not plan.is_active:
         raise HTTPException(status_code=404, detail="This membership plan is unavailable.")
@@ -2420,20 +3075,36 @@ def start_membership_checkout(
         branch_id = branch.id
     else:
         branch_id = None
-    access_key = branch_id or 0
+    today = datetime.now(timezone.utc).date()
+    if payload.operation_key:
+        purchase_event_key = f"purchase:{payload.operation_key}"
+        existing_event = db.scalar(
+            select(PgMembershipEvent)
+            .join(PgMembership, PgMembership.id == PgMembershipEvent.membership_id)
+            .where(PgMembershipEvent.event_key == purchase_event_key, PgMembership.member_id == member.id)
+        )
+        if existing_event:
+            if existing_event.plan_id != plan.id:
+                raise HTTPException(status_code=409, detail="This purchase request key was already used.")
+            membership = db.get(PgMembership, existing_event.membership_id)
+            if membership is None:
+                raise HTTPException(status_code=409, detail="The saved membership purchase is unavailable.")
+            return MembershipCheckoutOut(
+                membership_id=membership.id, payment_id=existing_event.payment_id, activated=True
+            )
+        if db.scalar(select(PgMembershipEvent.id).where(PgMembershipEvent.event_key == purchase_event_key)):
+            raise HTTPException(status_code=409, detail="This purchase request key was already used.")
     existing = db.scalars(
         select(PgMembership).where(
             PgMembership.member_id == member.id,
-            func.coalesce(PgMembership.branch_id, 0) == access_key,
             PgMembership.status.in_(("pending", "active")),
-        ).with_for_update()
+        ).order_by(PgMembership.id.desc()).with_for_update()
     ).all()
-    today = date.today()
     for item in existing:
         if item.status == "active" and item.end_date and item.end_date < today:
             item.status = "expired"
         else:
-            raise HTTPException(status_code=409, detail="You already have a pending or active membership for this access scope.")
+            raise HTTPException(status_code=409, detail="You already have a pending or active membership.")
     is_free = plan.price <= 0
     if not is_free and payload.payment_method_id is None and payload.payment_method != "apple_pay":
         raise HTTPException(status_code=422, detail="Choose Visa or Apple Pay.")
@@ -2441,38 +3112,314 @@ def start_membership_checkout(
     membership = PgMembership(
         member_id=member.id, plan_id=plan.id, branch_id=branch_id,
         access_scope=plan.access_scope,
-        status="active" if is_free else "pending",
-        start_date=today if is_free else None,
-        end_date=_add_months(today, plan.duration_months) if is_free else None,
+        status="active",
+        start_date=today,
+        end_date=_add_months(today, plan.duration_months),
     )
     db.add(membership)
     db.flush()
-    if is_free:
-        try:
-            db.commit()
-        except IntegrityError as exc:
-            db.rollback()
-            raise HTTPException(status_code=409, detail="You already have a pending or active membership for this access scope.") from exc
-        return MembershipCheckoutOut(membership_id=membership.id, activated=True)
-    assert payment_method_label is not None
-    payment = _new_demo_payment(
-        member.id, plan.price, payment_method_label, booking_id=None
-    )
-    db.add(payment)
-    membership.status = "active"
-    membership.start_date = today
-    membership.end_date = _add_months(today, plan.duration_months)
-    db.flush()
-    membership.payment_id = payment.id
-    try:
+    payment: PgPayment | None = None
+    if not is_free:
+        assert payment_method_label is not None
+        payment = _new_demo_payment(member.id, plan.price, payment_method_label, booking_id=None)
+        db.add(payment)
+        db.flush()
+        membership.payment_id = payment.id
         _write_notification(db, user.id, "payment_confirmed", amount=payment.amount)
+    event_key = f"purchase:{payload.operation_key or uuid4().hex}"
+    _record_membership_event(
+        db, membership, "purchased", plan=plan, amount=plan.price,
+        payment=payment, effective_on=today, event_key=event_key,
+    )
+    try:
         db.commit()
     except IntegrityError as exc:
         db.rollback()
-        raise HTTPException(status_code=409, detail="You already have a pending or active membership for this access scope.") from exc
+        raise HTTPException(status_code=409, detail="You already have a pending or active membership.") from exc
     return MembershipCheckoutOut(
-        checkout_url=None, membership_id=membership.id, payment_id=payment.id, activated=True
+        checkout_url=None, membership_id=membership.id, payment_id=payment.id if payment else None, activated=True
     )
+
+
+@router.get("/api/me/membership-history", response_model=list[MembershipHistoryOut])
+def my_membership_history(db: DbSession, user: PgCurrentUser) -> list[MembershipHistoryOut]:
+    _require_table(db, "membership_events")
+    member = _member_required(db, user)
+    _refresh_membership_lifecycle(db, member.id)
+    rows = db.execute(
+        select(PgMembershipEvent, PgPayment)
+        .join(PgMembership, PgMembership.id == PgMembershipEvent.membership_id)
+        .outerjoin(PgPayment, PgPayment.id == PgMembershipEvent.payment_id)
+        .where(PgMembership.member_id == member.id)
+        .order_by(PgMembershipEvent.created_at.desc(), PgMembershipEvent.id.desc())
+        .limit(300)
+    ).all()
+    return [MembershipHistoryOut(
+        id=event.id, event_type=event.event_type, plan_name=event.plan_name,
+        amount=event.amount, payment_method=payment.method if payment else None,
+        payment_status=_payment_status(payment.status) if payment else None,
+        effective_on=event.effective_on, created_at=_utc(event.created_at),
+    ) for event, payment in rows]
+
+
+@router.post("/api/me/memberships/{membership_id}/cancel", response_model=MembershipOut)
+def cancel_membership(membership_id: int, db: DbSession, user: PgCurrentUser) -> MembershipOut:
+    _require_tables(db, *MEMBERSHIP_LIFECYCLE_TABLES)
+    member = _member_required(db, user)
+    _refresh_membership_lifecycle(db, member.id)
+    membership = _membership_for_member(db, membership_id, member.id)
+    today = datetime.now(timezone.utc).date()
+    if membership.status != "active" or membership.end_date is None or membership.end_date < today:
+        raise HTTPException(status_code=409, detail="Only an unexpired membership can be cancelled.")
+    if not _membership_cancelled(db, membership.id):
+        scheduled = db.scalar(select(PgMembershipPlanChange).where(
+            PgMembershipPlanChange.membership_id == membership.id,
+            PgMembershipPlanChange.status == "scheduled",
+        ).with_for_update())
+        if scheduled:
+            scheduled.status = "cancelled"
+            scheduled.updated_at = _naive_utc(datetime.now(timezone.utc))
+            if scheduled.payment_id is not None:
+                payment = db.get(PgPayment, scheduled.payment_id, with_for_update=True)
+                if payment and _payment_status(payment.status) == "paid":
+                    payment.status = "refunded"
+                    _write_notification(db, user.id, "payment_refunded", amount=payment.amount)
+            plan = db.get(PgMembershipPlan, scheduled.target_plan_id)
+            _record_membership_event(
+                db, membership, "plan_change_cancelled", plan=plan,
+                payment=db.get(PgPayment, scheduled.payment_id) if scheduled.payment_id else None,
+                plan_change=scheduled,
+                effective_on=scheduled.effective_on, event_key=f"plan-cancel:{uuid4().hex}",
+            )
+        _set_membership_cancellation(db, membership.id, True)
+        _record_membership_event(
+            db, membership, "cancelled", effective_on=membership.end_date,
+            event_key=f"membership-cancel:{membership.id}:{uuid4().hex}",
+        )
+        db.commit()
+    return _membership_view(db, membership)
+
+
+@router.post("/api/me/memberships/{membership_id}/reactivate", response_model=MembershipOut)
+def reactivate_membership(membership_id: int, db: DbSession, user: PgCurrentUser) -> MembershipOut:
+    _require_tables(db, *MEMBERSHIP_LIFECYCLE_TABLES)
+    member = _member_required(db, user)
+    _refresh_membership_lifecycle(db, member.id)
+    membership = _membership_for_member(db, membership_id, member.id)
+    today = datetime.now(timezone.utc).date()
+    if membership.status != "active" or membership.end_date is None or membership.end_date < today:
+        raise HTTPException(status_code=409, detail="An expired membership must be purchased again.")
+    if _membership_cancelled(db, membership.id):
+        _set_membership_cancellation(db, membership.id, False)
+        _record_membership_event(
+            db, membership, "reactivated", effective_on=today,
+            event_key=f"membership-reactivate:{membership.id}:{uuid4().hex}",
+        )
+        db.commit()
+    return _membership_view(db, membership)
+
+
+@router.post("/api/me/memberships/{membership_id}/renew", response_model=MembershipActionOut)
+def renew_membership(
+    membership_id: int, payload: MembershipOperationInput, db: DbSession, user: PgCurrentUser
+) -> MembershipActionOut:
+    _require_tables(db, "memberships", "membership_plans", "payments", *MEMBERSHIP_LIFECYCLE_TABLES)
+    member = _member_required(db, user)
+    _refresh_membership_lifecycle(db, member.id)
+    membership = _membership_for_member(db, membership_id, member.id)
+    event_key = f"renew:{payload.operation_key}"
+    existing = db.scalar(
+        select(PgMembershipEvent)
+        .join(PgMembership, PgMembership.id == PgMembershipEvent.membership_id)
+        .where(PgMembershipEvent.event_key == event_key, PgMembership.member_id == member.id)
+    )
+    if existing:
+        payment = db.get(PgPayment, existing.payment_id) if existing.payment_id else None
+        return MembershipActionOut(
+            membership_id=membership.id, action="renewed", payment_id=existing.payment_id,
+            amount=existing.amount, effective_on=existing.effective_on or date.today(), activated=True,
+        )
+    today = datetime.now(timezone.utc).date()
+    if membership.status not in {"active", "expired"}:
+        raise HTTPException(status_code=409, detail="This membership cannot be renewed.")
+    if _has_scheduled_membership_change(db, membership.id):
+        raise HTTPException(status_code=409, detail="Cancel the scheduled plan change before renewing.")
+    plan = db.get(PgMembershipPlan, membership.plan_id)
+    if plan is None:
+        raise HTTPException(status_code=409, detail="Membership plan information is unavailable.")
+    starts_on = (
+        membership.end_date + timedelta(days=1)
+        if membership.status == "active" and membership.end_date and membership.end_date >= today
+        else today
+    )
+    amount = plan.price
+    method_label = _selected_payment_label(db, member.id, payload) if amount > 0 else None
+    payment = _new_demo_payment(member.id, amount, method_label) if amount > 0 and method_label else None
+    if payment:
+        db.add(payment)
+        db.flush()
+    membership.status = "active"
+    if starts_on == today and (membership.end_date is None or membership.end_date < today):
+        membership.start_date = today
+    membership.end_date = _add_months(starts_on, plan.duration_months)
+    if payment:
+        membership.payment_id = payment.id
+        _write_notification(db, user.id, "payment_confirmed", amount=payment.amount)
+    _set_membership_cancellation(db, membership.id, False)
+    _record_membership_event(
+        db, membership, "renewed", plan=plan, amount=amount, payment=payment,
+        effective_on=starts_on, event_key=event_key,
+    )
+    try:
+        db.commit()
+    except IntegrityError as exc:
+        db.rollback()
+        raise HTTPException(status_code=409, detail="This renewal could not be completed safely.") from exc
+    return MembershipActionOut(
+        membership_id=membership.id, action="renewed", payment_id=payment.id if payment else None,
+        amount=amount, effective_on=starts_on, activated=True,
+    )
+
+
+@router.get("/api/me/memberships/{membership_id}/change-preview", response_model=MembershipChangePreviewOut)
+def preview_membership_change(
+    membership_id: int, db: DbSession, user: PgCurrentUser,
+    plan_id: int = Query(ge=1), branch_id: int | None = Query(default=None, ge=1),
+) -> MembershipChangePreviewOut:
+    _require_tables(db, *MEMBERSHIP_LIFECYCLE_TABLES)
+    member = _member_required(db, user)
+    membership = _membership_for_member(db, membership_id, member.id, lock=False)
+    if _membership_cancelled(db, membership.id):
+        raise HTTPException(status_code=409, detail="Reactivate the membership before changing its plan.")
+    if _has_scheduled_membership_change(db, membership.id):
+        raise HTTPException(status_code=409, detail="A plan change is already scheduled.")
+    current_plan = db.get(PgMembershipPlan, membership.plan_id)
+    if current_plan is None:
+        raise HTTPException(status_code=409, detail="Membership plan information is unavailable.")
+    target_plan, target_branch_id, target_branch = _membership_target(db, plan_id, branch_id)
+    if (target_plan.id, target_plan.access_scope, target_branch_id) == (
+        current_plan.id, membership.access_scope, membership.branch_id
+    ):
+        raise HTTPException(status_code=409, detail="This is already your current membership plan.")
+    today = datetime.now(timezone.utc).date()
+    return _membership_change_preview(
+        membership, current_plan, target_plan, target_branch_id, target_branch,
+        today,
+        _membership_remaining_term_months(db, membership, current_plan, today),
+    )
+
+
+@router.post("/api/me/memberships/{membership_id}/change", response_model=MembershipActionOut)
+def change_membership_plan(
+    membership_id: int, payload: MembershipPlanChangeInput, db: DbSession, user: PgCurrentUser
+) -> MembershipActionOut:
+    _require_tables(db, "memberships", "membership_plans", "payments", *MEMBERSHIP_LIFECYCLE_TABLES)
+    member = _member_required(db, user)
+    membership = _membership_for_member(db, membership_id, member.id)
+    operation_event = db.scalar(
+        select(PgMembershipEvent)
+        .join(PgMembership, PgMembership.id == PgMembershipEvent.membership_id)
+        .where(
+            PgMembershipEvent.event_key.in_((f"upgrade:{payload.operation_key}", f"downgrade:{payload.operation_key}")),
+            PgMembership.member_id == member.id,
+        )
+    )
+    if operation_event:
+        payment = db.get(PgPayment, operation_event.payment_id) if operation_event.payment_id else None
+        action = "upgraded" if operation_event.event_type == "upgraded" else "downgrade_scheduled"
+        return MembershipActionOut(
+            membership_id=membership.id, action=action,
+            payment_id=operation_event.payment_id, amount=operation_event.amount,
+            effective_on=operation_event.effective_on or date.today(), activated=action == "upgraded",
+        )
+    if _has_scheduled_membership_change(db, membership.id):
+        raise HTTPException(status_code=409, detail="A plan change is already scheduled.")
+    if _membership_cancelled(db, membership.id):
+        raise HTTPException(status_code=409, detail="Reactivate the membership before changing its plan.")
+    current_plan = db.get(PgMembershipPlan, membership.plan_id)
+    if current_plan is None:
+        raise HTTPException(status_code=409, detail="Membership plan information is unavailable.")
+    target_plan, target_branch_id, target_branch = _membership_target(db, payload.target_plan_id, payload.branch_id)
+    today = datetime.now(timezone.utc).date()
+    preview = _membership_change_preview(
+        membership, current_plan, target_plan, target_branch_id, target_branch, today,
+        _membership_remaining_term_months(db, membership, current_plan, today),
+    )
+    if preview.amount > 0 and payload.payment_method_id is None and payload.payment_method != "apple_pay":
+        raise HTTPException(status_code=422, detail="Choose Visa or Apple Pay.")
+    method_label = _selected_payment_label(db, member.id, payload) if preview.amount > 0 else None
+    payment = _new_demo_payment(member.id, preview.amount, method_label) if method_label else None
+    if payment:
+        db.add(payment)
+        db.flush()
+        _write_notification(db, user.id, "payment_confirmed", amount=payment.amount)
+    if preview.change_type == "upgrade":
+        membership.plan_id = target_plan.id
+        membership.access_scope = target_plan.access_scope
+        membership.branch_id = target_branch_id
+        if payment:
+            membership.payment_id = payment.id
+        _record_membership_event(
+            db, membership, "upgraded", plan=target_plan, amount=preview.amount,
+            payment=payment, effective_on=today,
+            event_key=f"upgrade:{payload.operation_key}",
+        )
+        action: Literal["upgraded", "downgrade_scheduled"] = "upgraded"
+        effective_on = today
+    else:
+        plan_change = PgMembershipPlanChange(
+            membership_id=membership.id, target_plan_id=target_plan.id,
+            target_access_scope=target_plan.access_scope, target_branch_id=target_branch_id,
+            payment_id=payment.id if payment else None, effective_on=preview.effective_on,
+            status="scheduled", operation_key=payload.operation_key,
+            created_at=_naive_utc(datetime.now(timezone.utc)),
+            updated_at=_naive_utc(datetime.now(timezone.utc)),
+        )
+        db.add(plan_change)
+        _record_membership_event(
+            db, membership, "downgrade_scheduled", plan=target_plan, amount=preview.amount,
+            payment=payment, plan_change=plan_change, effective_on=preview.effective_on,
+            event_key=f"downgrade:{payload.operation_key}",
+        )
+        action = "downgrade_scheduled"
+        effective_on = preview.effective_on
+    try:
+        db.commit()
+    except IntegrityError as exc:
+        db.rollback()
+        raise HTTPException(status_code=409, detail="The membership changed while this request was being processed.") from exc
+    return MembershipActionOut(
+        membership_id=membership.id, action=action, payment_id=payment.id if payment else None,
+        amount=preview.amount, effective_on=effective_on, activated=action == "upgraded",
+    )
+
+
+@router.delete("/api/me/memberships/{membership_id}/scheduled-change", status_code=204)
+def cancel_scheduled_membership_change(membership_id: int, db: DbSession, user: PgCurrentUser) -> None:
+    _require_tables(db, *MEMBERSHIP_LIFECYCLE_TABLES)
+    member = _member_required(db, user)
+    membership = _membership_for_member(db, membership_id, member.id)
+    scheduled = db.scalar(select(PgMembershipPlanChange).where(
+        PgMembershipPlanChange.membership_id == membership.id,
+        PgMembershipPlanChange.status == "scheduled",
+    ).with_for_update())
+    if scheduled is None:
+        raise HTTPException(status_code=404, detail="There is no scheduled plan change to cancel.")
+    scheduled.status = "cancelled"
+    scheduled.updated_at = _naive_utc(datetime.now(timezone.utc))
+    payment = db.get(PgPayment, scheduled.payment_id, with_for_update=True) if scheduled.payment_id else None
+    amount = Decimal("0")
+    if payment is not None and _payment_status(payment.status) == "paid":
+        amount = payment.amount
+        payment.status = "refunded"
+        _write_notification(db, user.id, "payment_refunded", amount=payment.amount)
+    target_plan = db.get(PgMembershipPlan, scheduled.target_plan_id)
+    _record_membership_event(
+        db, membership, "plan_change_cancelled", plan=target_plan, amount=amount,
+        payment=payment, plan_change=scheduled, effective_on=scheduled.effective_on,
+        event_key=f"plan-cancel:{uuid4().hex}",
+    )
+    db.commit()
 
 
 @router.get("/api/trainers", response_model=list[TrainerOut])
@@ -3089,19 +4036,23 @@ def my_payments(db: DbSession, user: PgCurrentUser) -> list[MyBookingPaymentComp
         .where(PgBooking.member_id == member.id, _active_expression())
         .order_by(PgBooking.id.desc())
     ).unique().all()
-    membership_booking_ids: set[int] = set()
+    membership_booking_names: dict[int, str] = {}
     if bookings and _table_exists(db, "membership_booking_usage"):
-        membership_booking_ids = set(db.scalars(
-            select(PgMembershipBookingUsage.booking_id).where(
-                PgMembershipBookingUsage.booking_id.in_([item.id for item in bookings])
-            )
-        ).all())
+        membership_booking_names = {
+            booking_id: plan_name for booking_id, plan_name in db.execute(
+                select(PgMembershipBookingUsage.booking_id, PgMembershipPlan.name)
+                .join(PgMembership, PgMembership.id == PgMembershipBookingUsage.membership_id)
+                .join(PgMembershipPlan, PgMembershipPlan.id == PgMembership.plan_id)
+                .where(PgMembershipBookingUsage.booking_id.in_([item.id for item in bookings]))
+            ).all()
+        }
     results = []
     for booking in bookings:
         price = booking.gym_class.price or Decimal("0")
         payment = max(booking.payments, key=lambda row: row.id, default=None)
-        covered_by_membership = booking.id in membership_booking_ids
-        status_value = "free" if price <= 0 else "paid" if covered_by_membership else _payment_status(payment.status) if payment else "unpaid"
+        membership_name = membership_booking_names.get(booking.id)
+        covered_by_membership = membership_name is not None
+        status_value = "free" if price <= 0 else "included" if covered_by_membership else _payment_status(payment.status) if payment else "unpaid"
         results.append(
             MyBookingPaymentCompat(
                 booking_id=booking.id,
@@ -3109,9 +4060,11 @@ def my_payments(db: DbSession, user: PgCurrentUser) -> list[MyBookingPaymentComp
                 gym_class_id=booking.gym_class_id,
                 class_title=booking.gym_class.title,
                 starts_at=_utc(booking.gym_class.starts_at) or booking.gym_class.starts_at,
-                price=price,
+                price=Decimal("0") if covered_by_membership else price,
                 payment_status=status_value,
                 paid_at=_utc(payment.paid_at) if payment else None,
+                booking_type="membership" if covered_by_membership else "free" if price <= 0 else "single_session",
+                membership_name=membership_name,
             )
         )
     return results

@@ -28,12 +28,13 @@ export default function PaymentBox(props: {
   const [loadingMethods, setLoadingMethods] = useState(true);
   const [methodsError, setMethodsError] = useState("");
   const [reloadMethods, setReloadMethods] = useState(0);
-  const amount = Number(props.payment.price);
+  const amount = props.payment.booking_type === "membership" ? 0 : Number(props.payment.price);
   const price = Number.isFinite(amount)
     ? new Intl.NumberFormat(locale(props.language), { style: "currency", currency: "KZT", maximumFractionDigits: 2 }).format(amount)
     : props.t.notAvailable;
   const status = props.payment.payment_status;
   const statusText = status === "paid" ? props.t.statusPaid
+    : status === "included" ? props.t.membershipIncludedClass
     : status === "pending" ? props.t.statusUnpaid
       : status === "refunded" ? props.t.statusRefunded
         : status === "failed" ? props.t.statusFailed
@@ -86,7 +87,7 @@ export default function PaymentBox(props: {
     <div className="payment-line"><span>{props.t.price}: <strong>{price}</strong></span><span className={`payment-status status-${status}`}>{statusText}</span></div>
     {status === "pending" && <div className="payment-line"><button type="button" className="outline-button" disabled={cancelling || props.disabled || !props.payment.payment_id} onClick={() => void cancelPending()}>{cancelling ? props.t.saving : props.t.cancelCheckout}</button></div>}
     {methodsError && <div className="message message-error" role="alert">{methodsError}<button type="button" className="text-button" onClick={() => setReloadMethods((value) => value + 1)}>{props.t.retry}</button></div>}
-    {status !== "paid" && status !== "free" && status !== "pending" && <>
+    {status !== "paid" && status !== "free" && status !== "included" && status !== "pending" && <>
       {loadingMethods ? <small role="status">{props.t.loading}</small> : <label className="payment-method-select">{props.t.selectSavedPaymentMethod}
         <select value={selectedMethod} onChange={(event) => setSelectedMethod(event.target.value === "apple_pay" ? "apple_pay" : Number(event.target.value))} disabled={paying || props.disabled}>
           <option value="apple_pay">{props.t.applePay}</option>

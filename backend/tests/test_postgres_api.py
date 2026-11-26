@@ -49,6 +49,7 @@ from app.postgres_models import (
     PgMember,
     PgMemberConsent,
     PgMembership,
+    PgMembershipEvent,
     PgMembershipBookingUsage,
     PgMembershipPlan,
     PgNotification,
@@ -268,8 +269,38 @@ class PostgresSchemaApiTests(unittest.TestCase):
                 index.name
                 for table_name in created_tables
                 for index in PostgresBase.metadata.tables[table_name].indexes
+                if index.name != "memberships_one_pending_or_active_member_idx"
             }
             self.assertEqual(migration_indexes, expected_indexes)
+
+        week16 = (Path(__file__).parents[1] / "migrations" / "week16_membership_lifecycle.sql").read_text()
+        self.assertIn("CREATE TABLE public.membership_cancellation_state", week16)
+        self.assertIn("CREATE TABLE public.membership_plan_changes", week16)
+        self.assertIn("CREATE TABLE public.membership_events", week16)
+        self.assertIn("CREATE TABLE public.membership_booking_event_links", week16)
+        self.assertIn("plan_name VARCHAR(120)", week16)
+        self.assertIn("payment_id INTEGER UNIQUE", week16)
+        self.assertIn("memberships_one_pending_or_active_member_idx", week16)
+        self.assertIn("pg_constraint", week16)
+        self.assertIn("pg_attribute", week16)
+        self.assertIn("actual.is_nullable = required_column.is_nullable", week16)
+        self.assertIn("constraint_row.confdeltype::text = required_fk.delete_action", week16)
+        self.assertIn("('memberships', 'branch_id', 'branches', 'branch_id', 'r')", week16)
+        self.assertIn("membership_plans_duration_check", week16)
+        week16_sql = re.sub(r"--[^\n]*|/\*.*?\*/", "", week16, flags=re.S)
+        self.assertNotRegex(
+            week16_sql,
+            r"(?i)\b(DROP\s+TABLE|TRUNCATE(?:\s+TABLE)?\s+(?:[a-z_][\w$]*\.)?\"?[a-z_][\w$]*|DELETE\s+FROM|CREATE\s+TABLE\s+IF\s+NOT\s+EXISTS)\b",
+        )
+        self.assertEqual(week16.count("BEGIN;"), 1)
+        self.assertEqual(week16.count("COMMIT;"), 1)
+        week16_tables = set(re.findall(r"CREATE TABLE public\.([a-z_]+)", week16, re.I))
+        week16_indexes = set(re.findall(r"CREATE (?:UNIQUE )?INDEX ([a-z_]+)", week16, re.I))
+        self.assertTrue(week16_tables.issubset(PostgresBase.metadata.tables))
+        week16_expected_indexes = {
+            index.name for table_name in week16_tables for index in PostgresBase.metadata.tables[table_name].indexes
+        } | {"memberships_one_pending_or_active_member_idx"}
+        self.assertEqual(week16_indexes, week16_expected_indexes)
 
     def test_application_timestamps_round_trip_using_utc_policy(self):
         source = datetime(2026, 1, 2, 3, 4, tzinfo=timezone(timedelta(hours=3)))
@@ -494,9 +525,9 @@ class PostgresSchemaApiTests(unittest.TestCase):
             self.assertEqual(membership_status, 200)
             self.assertEqual(len(memberships), 6)
             membership_queries = [sql for sql in statements if "FROM memberships" in sql]
-            self.assertEqual(len(membership_queries), 1)
-            self.assertIn("membership_plans", membership_queries[0])
-            self.assertIn("branches", membership_queries[0])
+            self.assertEqual(len(membership_queries), 2)
+            combined_membership_query = next(sql for sql in membership_queries if "membership_plans" in sql and "branches" in sql)
+            self.assertIn("branches", combined_membership_query)
 
             statements.clear()
             history_status, history = self.call("GET", "/api/me/payment-history", "member")
@@ -993,7 +1024,7 @@ class PostgresSchemaApiTests(unittest.TestCase):
             second_token = create_access_token(another_user.id)[0]
         self.assertEqual(asgi_request(self.app, "POST", f"/api/classes/{self.ids['class']}/book", token=second_token)[0], 201)
         with self.sessions() as db:
-            second_class = PgClass(title="Full Class", starts_at=datetime.now(timezone.utc), ends_at=datetime.now(timezone.utc) + timedelta(minutes=45), capacity=1, price=Decimal("0"), trainer_id=self.ids["trainer"])
+            second_class = PgClass(title="Full Class", starts_at=datetime.now(timezone.utc) + timedelta(days=1), ends_at=datetime.now(timezone.utc) + timedelta(days=1, minutes=45), capacity=1, price=Decimal("0"), trainer_id=self.ids["trainer"])
             db.add(second_class)
             db.commit()
             full_id = second_class.id
@@ -1567,6 +1598,8 @@ class PostgresSchemaApiTests(unittest.TestCase):
         with self.sessions() as db:
             self.assertIsNotNone(db.get(PgMembershipBookingUsage, own_booking["id"]))
             self.assertEqual(db.query(PgPayment).filter_by(booking_id=own_booking["id"]).count(), 0)
+            db.query(PgMembership).filter_by(id=purchase["membership_id"]).update({"status": "expired"})
+            db.commit()
         all_code, all_plan = self.call("POST", "/api/membership-plans", "admin", {
             "plan_name": "All Branch Access", "price": "0", "duration_months": 1,
             "access_scope": "all_branches", "is_active": True,
@@ -1579,7 +1612,7 @@ class PostgresSchemaApiTests(unittest.TestCase):
         payments_code, member_payments = self.call("GET", "/api/me/payments", "member")
         self.assertEqual(payments_code, 200)
         own_payment_view = next(item for item in member_payments if item["booking_id"] == own_booking["id"])
-        self.assertEqual(own_payment_view["payment_status"], "paid")
+        self.assertEqual(own_payment_view["payment_status"], "included")
         self.assertEqual(self.call("GET", "/api/admin/memberships", "member")[0], 403)
 
         # An active row whose end date has passed must not authorize a booking.
@@ -1588,7 +1621,7 @@ class PostgresSchemaApiTests(unittest.TestCase):
                 member_id=self.ids["member"], plan_id=plan["id"],
                 branch_id=branch["id"], access_scope="single_branch",
                 start_date=date.today() - timedelta(days=35),
-                end_date=date.today() - timedelta(days=1), status="active",
+                end_date=date.today() - timedelta(days=1), status="expired",
             )
             db.add(expired_membership)
             db.commit()
@@ -1608,7 +1641,8 @@ class PostgresSchemaApiTests(unittest.TestCase):
         with self.sessions() as db:
             self.assertEqual(db.query(PgMembership).filter_by(plan_id=plan["id"]).count(), 0)
         _, method = self.call("POST", "/api/me/payment-methods", "member", VISA_CARD)
-        checkout_code, result = self.call("POST", f"/api/membership-plans/{plan['id']}/checkout", "member", {"payment_method_id": method["id"]})
+        purchase_payload = {"payment_method_id": method["id"], "operation_key": "purchase-key-member-0001"}
+        checkout_code, result = self.call("POST", f"/api/membership-plans/{plan['id']}/checkout", "member", purchase_payload)
         self.assertEqual(checkout_code, 201)
         self.assertTrue(result["activated"])
         self.assertIsNone(result["checkout_url"])
@@ -1617,7 +1651,10 @@ class PostgresSchemaApiTests(unittest.TestCase):
         self.assertEqual(active["status"], "active")
         self.assertIsNotNone(active["start_date"])
         self.assertIsNotNone(active["end_date"])
-        self.assertEqual(self.call("POST", f"/api/membership-plans/{plan['id']}/checkout", "member", {"payment_method_id": method["id"]})[0], 409)
+        duplicate_checkout_code, duplicate_result = self.call("POST", f"/api/membership-plans/{plan['id']}/checkout", "member", purchase_payload)
+        self.assertEqual(duplicate_checkout_code, 201)
+        self.assertEqual(duplicate_result["payment_id"], result["payment_id"])
+        self.assertEqual(self.call("POST", f"/api/membership-plans/{plan['id']}/checkout", "member", {"payment_method_id": method["id"], "operation_key": "purchase-key-member-0002"})[0], 409)
         history = self.call("GET", "/api/me/payment-history", "member")[1]
         membership_payment = next(item for item in history if item["membership_name"] == plan["plan_name"])
         self.assertEqual(membership_payment["status"], "paid")
@@ -1628,6 +1665,151 @@ class PostgresSchemaApiTests(unittest.TestCase):
             self.assertEqual(payment.status, "paid")
             self.assertEqual(payment.member_id, self.ids["member"])
             self.assertEqual(membership.payment_id, payment.id)
+            self.assertEqual(db.query(PgPayment).filter_by(member_id=self.member.id).count(), 1)
+        event_status, events = self.call("GET", "/api/me/membership-history", "member")
+        self.assertEqual(event_status, 200)
+        self.assertEqual([item["event_type"] for item in events], ["purchased"])
+
+    def test_membership_lifecycle_actions_and_membership_booking_are_transactional(self):
+        _, method = self.call("POST", "/api/me/payment-methods", "member", VISA_CARD)
+        _, current_plan = self.call("POST", "/api/membership-plans", "staff", {
+            "plan_name": "Lifecycle Base Plan", "price": "5000", "duration_months": 1,
+            "access_scope": "all_branches", "is_active": True,
+        })
+        purchase_key = "lifecycle-purchase-key-0001"
+        purchase_code, purchase = self.call("POST", f"/api/membership-plans/{current_plan['id']}/checkout", "member", {
+            "payment_method_id": method["id"], "operation_key": purchase_key,
+        })
+        self.assertEqual(purchase_code, 201)
+        membership_id = purchase["membership_id"]
+
+        cancel_code, cancelled = self.call("POST", f"/api/me/memberships/{membership_id}/cancel", "member", {})
+        self.assertEqual(cancel_code, 200)
+        self.assertTrue(cancelled["cancel_at_period_end"])
+        self.assertEqual(cancelled["status"], "active")
+        # Cancellation prevents future renewal while preserving current paid access.
+        booking_code, booking = self.call("POST", f"/api/classes/{self.ids['class']}/book", "member", {})
+        self.assertEqual(booking_code, 201)
+        self.assertEqual(booking["booking_type"], "membership")
+        self.assertEqual(self.call("POST", f"/api/classes/{self.ids['class']}/checkout", "member", {"payment_method": "apple_pay"})[0], 409)
+        active_payment_code, active_bookings = self.call("GET", "/api/me/payments", "member")
+        self.assertEqual(active_payment_code, 200)
+        included = next(item for item in active_bookings if item["booking_id"] == booking["id"])
+        self.assertEqual(included["payment_status"], "included")
+        self.assertEqual(included["price"], "0")
+        self.assertIsNone(included["payment_id"])
+        with self.sessions() as db:
+            self.assertEqual(db.query(PgPayment).filter_by(booking_id=booking["id"]).count(), 0)
+        self.assertEqual(self.call("DELETE", f"/api/classes/{self.ids['class']}/booking", "member")[0], 204)
+        with self.sessions() as db:
+            self.assertEqual(db.query(PgPayment).filter_by(member_id=self.member.id).count(), 1)
+            self.assertEqual(db.get(PgMembershipBookingUsage, booking["id"]).membership_id, membership_id)
+        self.assertEqual(self.call("POST", f"/api/me/memberships/{membership_id}/reactivate", "member", {})[0], 200)
+        self.assertEqual(self.call("POST", f"/api/me/memberships/{membership_id}/reactivate", "member", {})[1]["cancel_at_period_end"], False)
+
+        with self.sessions() as db:
+            original_end = db.get(PgMembership, membership_id).end_date
+        renew_code, renewal = self.call("POST", f"/api/me/memberships/{membership_id}/renew", "member", {
+            "payment_method_id": method["id"], "operation_key": "lifecycle-renew-key-0001",
+        })
+        self.assertEqual(renew_code, 200)
+        self.assertEqual(renewal["action"], "renewed")
+        repeat_code, repeat_renewal = self.call("POST", f"/api/me/memberships/{membership_id}/renew", "member", {
+            "payment_method_id": method["id"], "operation_key": "lifecycle-renew-key-0001",
+        })
+        self.assertEqual(repeat_code, 200)
+        self.assertEqual(repeat_renewal["payment_id"], renewal["payment_id"])
+        with self.sessions() as db:
+            self.assertGreater(db.get(PgMembership, membership_id).end_date, original_end)
+            self.assertEqual(db.query(PgPayment).filter_by(member_id=self.member.id).count(), 2)
+
+        _, upgrade_plan = self.call("POST", "/api/membership-plans", "staff", {
+            "plan_name": "Lifecycle Premium Plan", "price": "12000", "duration_months": 1,
+            "access_scope": "all_branches", "is_active": True,
+        })
+        preview_code, preview = self.call("GET", f"/api/me/memberships/{membership_id}/change-preview?plan_id={upgrade_plan['id']}", "member")
+        self.assertEqual(preview_code, 200)
+        self.assertEqual(preview["change_type"], "upgrade")
+        # The early renewal is a second already-paid monthly term; proration
+        # must cover both remaining periods, not only the original term.
+        self.assertEqual(Decimal(preview["amount"]), Decimal("14000.00"))
+        upgrade_code, upgrade = self.call("POST", f"/api/me/memberships/{membership_id}/change", "member", {
+            "target_plan_id": upgrade_plan["id"], "operation_key": "lifecycle-upgrade-key-01",
+            "payment_method": "apple_pay",
+        })
+        self.assertEqual(upgrade_code, 200)
+        self.assertEqual(upgrade["action"], "upgraded")
+        self.assertEqual(self.call("POST", f"/api/me/memberships/{membership_id}/change", "member", {
+            "target_plan_id": upgrade_plan["id"], "operation_key": "lifecycle-upgrade-key-01",
+            "payment_method": "apple_pay",
+        })[1]["payment_id"], upgrade["payment_id"])
+
+        _, lower_plan = self.call("POST", "/api/membership-plans", "staff", {
+            "plan_name": "Lifecycle Single Branch Plan", "price": "1000", "duration_months": 1,
+            "access_scope": "single_branch", "is_active": True,
+        })
+        downgrade_preview_code, downgrade_preview = self.call(
+            "GET", f"/api/me/memberships/{membership_id}/change-preview?plan_id={lower_plan['id']}&branch_id={self.ids['branch']}", "member",
+        )
+        self.assertEqual(downgrade_preview_code, 200)
+        self.assertEqual(downgrade_preview["change_type"], "downgrade")
+        self.assertGreaterEqual(downgrade_preview["effective_on"], datetime.now(timezone.utc).date().isoformat())
+        downgrade_code, downgrade = self.call("POST", f"/api/me/memberships/{membership_id}/change", "member", {
+            "target_plan_id": lower_plan["id"], "branch_id": self.ids["branch"],
+            "operation_key": "lifecycle-downgrade-key-1", "payment_method_id": method["id"],
+        })
+        self.assertEqual(downgrade_code, 200)
+        self.assertEqual(downgrade["action"], "downgrade_scheduled")
+        visible_membership = self.call("GET", "/api/me/memberships", "member")[1]
+        current = next(item for item in visible_membership if item["id"] == membership_id)
+        self.assertEqual(current["plan_id"], upgrade_plan["id"])
+        self.assertEqual(current["scheduled_plan_id"], lower_plan["id"])
+        cancel_schedule_code, _ = self.call("DELETE", f"/api/me/memberships/{membership_id}/scheduled-change", "member")
+        self.assertEqual(cancel_schedule_code, 204)
+        with self.sessions() as db:
+            scheduled_payment = db.get(PgPayment, downgrade["payment_id"])
+            self.assertEqual(scheduled_payment.status, "refunded")
+            plan_events = db.query(PgMembershipEvent).filter(
+                PgMembershipEvent.event_type.in_(("downgrade_scheduled", "plan_change_cancelled")),
+                PgMembershipEvent.plan_id == lower_plan["id"],
+            ).all()
+            self.assertEqual(len(plan_events), 2)
+            self.assertTrue(all(event.access_scope == "single_branch" for event in plan_events))
+            self.assertTrue(all(event.branch_id == self.ids["branch"] for event in plan_events))
+        history_code, history = self.call("GET", "/api/me/membership-history", "member")
+        self.assertEqual(history_code, 200)
+        event_types = {item["event_type"] for item in history}
+        self.assertTrue({"purchased", "cancelled", "reactivated", "renewed", "upgraded", "downgrade_scheduled", "plan_change_cancelled"}.issubset(event_types))
+        self.assertEqual(self.call("GET", "/api/me/membership-history", "staff")[0], 403)
+
+    def test_membership_covered_booking_history_is_labeled_without_payment(self):
+        _, plan = self.call("POST", "/api/membership-plans", "admin", {
+            "plan_name": "Historical Coverage Plan", "price": "0", "duration_months": 1,
+            "access_scope": "all_branches", "is_active": True,
+        })
+        _, purchase = self.call("POST", f"/api/membership-plans/{plan['id']}/checkout", "member", {})
+        code, booking = self.call("POST", f"/api/classes/{self.ids['class']}/book", "member", {"membership_id": purchase["membership_id"]})
+        self.assertEqual(code, 201)
+        self.assertEqual(booking["booking_type"], "membership")
+        _, upgraded_plan = self.call("POST", "/api/membership-plans", "staff", {
+            "plan_name": "Historical Upgrade Plan", "price": "5000", "duration_months": 1,
+            "access_scope": "all_branches", "is_active": True,
+        })
+        upgrade_code, _ = self.call("POST", f"/api/me/memberships/{purchase['membership_id']}/change", "member", {
+            "target_plan_id": upgraded_plan["id"], "operation_key": "historical-upgrade-key-01",
+            "payment_method": "apple_pay",
+        })
+        self.assertEqual(upgrade_code, 200)
+        active_bookings = self.call("GET", "/api/me/bookings", "member")[1]
+        self.assertEqual(active_bookings[0]["membership_name"], plan["plan_name"])
+        self.assertEqual(self.call("DELETE", f"/api/classes/{self.ids['class']}/booking", "member")[0], 204)
+        _, history = self.call("GET", "/api/me/bookings/history", "member")
+        booking_events = [item for item in history if item["booking_id"] == booking["id"]]
+        self.assertTrue(booking_events)
+        self.assertTrue(all(item["booking_type"] == "membership" for item in booking_events))
+        self.assertTrue(all(item["membership_name"] == plan["plan_name"] for item in booking_events))
+        with self.sessions() as db:
+            self.assertEqual(db.query(PgPayment).filter_by(booking_id=booking["id"]).count(), 0)
 
     def test_security_question_recovery_is_hashed_single_use_and_revokes_sessions(self):
         self.assertEqual(self.call("PUT", "/api/auth/security-question", "member", {

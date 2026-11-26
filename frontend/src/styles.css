@@ -295,6 +295,7 @@ button:focus-visible, input:focus-visible, textarea:focus-visible, select:focus-
 .dashboard-booking-mark { width: 34px; height: 34px; display: grid; place-items: center; border-radius: 50%; background: #e9eddf; color: #718b35; font-size: 17px; }
 .dashboard-booking-main { min-width: 0; }
 .dashboard-booking-kicker { margin-bottom: 3px; color: #92988d; font-size: 7px; letter-spacing: 1.1px; text-transform: uppercase; }
+.dashboard-booking-type { margin: -3px 0 8px; color: #617a32; font-size: 9px; font-weight: 600; }
 .dashboard-booking-main h4 { margin: 0 0 8px; color: #252d23; font: 600 16px var(--serif); letter-spacing: -.3px; }
 .dashboard-booking-facts { display: flex; flex-wrap: wrap; gap: 5px 16px; color: #6b7367; font-size: 9px; line-height: 1.5; }
 .dashboard-booking-facts strong { color: #454d42; font-weight: 600; }
@@ -676,6 +677,7 @@ button:focus-visible, input:focus-visible, textarea:focus-visible, select:focus-
 .expansion-card-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 13px; }
 .expansion-card { min-width: 0; padding: 20px; }
 .expansion-card > p { margin: 11px 0; color: #697164; font-size: 11px; line-height: 1.6; white-space: pre-wrap; }
+.membership-benefit-label { display: block; margin-top: 11px; color: #697164; font-size: 9px; letter-spacing: .5px; text-transform: uppercase; }
 .expansion-card time { display: block; margin-top: 12px; color: #899083; font-size: 9px; }
 .expansion-card-heading, .membership-section-title { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; }
 .expansion-card-heading h3 { margin: 7px 0 0; color: var(--ink); font: 600 23px/1.15 var(--serif); }
@@ -683,8 +685,26 @@ button:focus-visible, input:focus-visible, textarea:focus-visible, select:focus-
 .expansion-definition-grid > div { min-width: 0; }
 .expansion-definition-grid dt { margin-bottom: 4px; color: #899083; font-size: 9px; }
 .expansion-definition-grid dd { margin: 0; color: var(--ink); font-size: 11px; line-height: 1.5; overflow-wrap: anywhere; white-space: pre-wrap; }
-.membership-history, .membership-plan-section { margin-top: 29px; }
-.membership-history > h3, .membership-section-title h3, .membership-section-title h2 { margin: 0; color: var(--ink); font: 600 23px/1.2 var(--serif); }
+.membership-history, .membership-plan-section, .membership-activity { margin-top: 29px; }
+.membership-history > h3, .membership-activity > h3, .membership-section-title h3, .membership-section-title h2 { margin: 0; color: var(--ink); font: 600 23px/1.2 var(--serif); }
+.membership-single-session { display: flex; align-items: center; justify-content: space-between; gap: 18px; margin-top: 20px; padding: 18px 20px; }
+.membership-single-session h3 { margin: 0 0 6px; color: var(--ink); font: 600 18px/1.2 var(--serif); }
+.membership-single-session p { margin: 0; color: #697164; font-size: 10px; line-height: 1.5; }
+.membership-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 9px; margin-top: 17px; }
+.membership-actions .membership-branch-select { flex: 1 1 190px; margin: 0; }
+.membership-scheduled-change, .membership-change-preview { display: grid; gap: 6px; margin-top: 14px; padding: 13px; border: 1px solid var(--line); background: #f8f9f5; color: #4b5545; font-size: 10px; line-height: 1.5; }
+.membership-scheduled-change p, .membership-change-preview p { margin: 0; white-space: pre-wrap; }
+.membership-plan-change { margin-top: 19px; padding-top: 16px; border-top: 1px solid var(--line); }
+.membership-plan-change h4 { margin: 0 0 11px; color: var(--ink); font: 600 16px/1.2 var(--serif); }
+.membership-plan-change-controls { display: flex; align-items: flex-end; flex-wrap: wrap; gap: 10px; }
+.membership-plan-change-controls label { display: grid; flex: 1 1 190px; gap: 6px; color: #697164; font-size: 10px; }
+.membership-plan-change-controls select { width: 100%; min-height: 40px; padding: 9px 11px; border: 1px solid #dfe2d9; border-radius: 0; color: var(--ink); background: #fff; font: inherit; font-size: 11px; }
+.membership-change-preview { margin-top: 12px; }
+.membership-event-list { display: grid; gap: 8px; margin-top: 13px; }
+.membership-event-row { display: flex; justify-content: space-between; gap: 14px; padding: 13px 16px; border: 1px solid var(--line); background: #fff; color: var(--ink); font-size: 10px; }
+.membership-event-row > div { display: grid; gap: 4px; }
+.membership-event-row > div:last-child { text-align: right; }
+.membership-event-row span, .membership-event-row small { color: #81877d; font-size: 9px; }
 .membership-section-title { align-items: center; margin-bottom: 13px; }
 .membership-section-title p { margin: 6px 0 0; color: #777e72; font-size: 10px; line-height: 1.5; }
 .membership-section-title > span { display: grid; min-width: 28px; height: 28px; place-items: center; border: 1px solid var(--line); color: #697164; font-size: 10px; }
@@ -792,6 +812,12 @@ button:focus-visible, input:focus-visible, textarea:focus-visible, select:focus-
   .expansion-page, .recovery-page { padding: 28px 0 42px; }
   .expansion-card { padding: 16px; }
   .membership-section-title { align-items: flex-start; flex-direction: column; }
+  .membership-single-session { align-items: flex-start; flex-direction: column; padding: 16px; }
+  .membership-single-session > button { width: 100%; }
+  .membership-actions { align-items: stretch; flex-direction: column; }
+  .membership-actions > button, .membership-plan-change-controls > button { width: 100%; }
+  .membership-event-row { align-items: flex-start; flex-direction: column; }
+  .membership-event-row > div:last-child { text-align: left; }
 }
 @media (max-width: 420px) {
   .workspace-topbar { padding: 0 12px; grid-template-columns: 34px minmax(0, 1fr) auto; gap: 7px; }
