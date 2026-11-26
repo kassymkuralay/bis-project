@@ -625,8 +625,10 @@ def delete_user(user_id: int, db: DbSession, admin: Admins) -> None:
 
 if engine.dialect.name == "postgresql":
     from app.postgres_api import get_current_pg_user, router as postgres_router
+    from app.payment_stats import router as payment_stats_router  # Week 13: admin payment dashboard
 
     app.include_router(postgres_router)
+    app.include_router(payment_stats_router)
     app.include_router(build_support_router(get_current_pg_user))  # AI support (Week 13)
 else:
     app.include_router(legacy_router)
