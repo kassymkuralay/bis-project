@@ -1,0 +1,179 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="theme-color" content="#111612">
+<title>Attendance — Form &amp; Field</title>
+<style>
+:root{--bg:#111612;--card:#1a211c;--line:#2d372f;--text:#eef2ea;--muted:#9aa79c;--accent:#c6f36b;--bad:#ff8a73}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--text);font:16px/1.45 system-ui,sans-serif}
+main{max-width:1000px;margin:0 auto;padding:24px 16px 48px}
+a{color:var(--accent)}
+h1{margin:12px 0 4px;font-size:32px}
+h2{margin:0 0 12px;font-size:19px}
+p{margin:0}
+.muted{color:var(--muted);font-size:14px}
+.grid{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.5fr);gap:16px;margin-top:20px;align-items:start}
+@media(max-width:720px){.grid{grid-template-columns:minmax(0,1fr)}}
+section{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:16px}
+button,input{font:inherit;color:inherit;border:1px solid var(--line);border-radius:9px;background:transparent;padding:9px 12px}
+button{cursor:pointer}
+button:focus-visible,input:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+input{background:var(--bg);min-width:0;width:100%;color-scheme:dark}
+.primary,.on-yes{background:var(--accent);border-color:var(--accent);color:#111612;font-weight:600}
+.on-no{background:var(--bad);border-color:var(--bad);color:#111612;font-weight:600}
+ul{list-style:none;margin:0;padding:0}
+.lesson{display:block;width:100%;text-align:left;margin-bottom:8px;overflow-wrap:anywhere}
+.lesson[aria-current="true"]{border-color:var(--accent);box-shadow:inset 3px 0 0 var(--accent)}
+.lesson span{display:block}
+.person{display:flex;flex-wrap:wrap;gap:8px;align-items:center;padding:10px 0;border-bottom:1px solid var(--line)}
+.person strong{flex:1 1 150px;font-weight:500;overflow-wrap:anywhere}
+.small{padding:6px 10px;font-size:14px}
+form{display:grid;gap:8px;margin-top:12px}
+.row{display:flex;gap:8px;flex-wrap:wrap}
+details{margin-top:12px}
+summary{cursor:pointer;color:var(--accent)}
+.stats{margin:12px 0;font-size:14px}
+</style>
+</head>
+<body>
+<main>
+  <a href="/">← Back to home</a>
+  <h1>Attendance</h1>
+  <p class="muted">Trainer page. Attendance is saved in this browser only.</p>
+  <div class="grid">
+    <section aria-label="Class schedule">
+      <h2>Class schedule</h2>
+      <ul id="lessons"></ul>
+      <details>
+        <summary>Add class</summary>
+        <form id="addLesson">
+          <input name="title" placeholder="Class name" aria-label="Class name" required maxlength="60">
+          <input name="trainer" placeholder="Trainer" aria-label="Trainer" required maxlength="60">
+          <div class="row">
+            <input name="date" type="date" aria-label="Date" required>
+            <input name="time" type="time" aria-label="Time" required>
+          </div>
+          <button class="primary">Add</button>
+        </form>
+      </details>
+    </section>
+    <section aria-label="Participants">
+      <div id="detail"></div>
+      <form id="addPerson">
+        <div class="row">
+          <input name="person" placeholder="Participant name" aria-label="Participant name" required maxlength="60" style="flex:1 1 180px;width:auto">
+          <button class="primary">Add participant</button>
+        </div>
+      </form>
+    </section>
+  </div>
+  <p class="muted" id="warn" role="status"></p>
+</main>
+<script>
+const KEY = 'ff-attendance-v1';
+const $ = id => document.getElementById(id);
+const uid = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 7);
+const iso = days => { const d = new Date(); d.setDate(d.getDate() + days);
+  return [d.getFullYear(), d.getMonth() + 1, d.getDate()].map(n => String(n).padStart(2, '0')).join('-'); };
+const people = names => names.map(name => ({ id: uid(), name, status: null }));
+
+// Sample data: replace it or delete it on the page
+const sample = () => [
+  { id: uid(), title: 'Yoga (sample)', trainer: 'Trainer 1', date: iso(0), time: '09:00', people: people(['Member 1', 'Member 2', 'Member 3']) },
+  { id: uid(), title: 'Strength (sample)', trainer: 'Trainer 2', date: iso(1), time: '18:30', people: people(['Member 4', 'Member 5']) }
+];
+
+let lessons;
+try { lessons = JSON.parse(localStorage.getItem(KEY)); } catch (e) {}
+if (!Array.isArray(lessons)) lessons = sample();
+let current = null;
+
+function save() {
+  try { localStorage.setItem(KEY, JSON.stringify(lessons)); $('warn').textContent = ''; }
+  catch (e) { $('warn').textContent = 'Could not save: the browser is blocking storage.'; }
+}
+function el(tag, text, cls) {
+  const n = document.createElement(tag);
+  if (text) n.textContent = text;
+  if (cls) n.className = cls;
+  return n;
+}
+function button(text, cls, onClick) {
+  const b = el('button', text, cls); b.type = 'button'; b.onclick = onClick; return b;
+}
+const when = l => new Date(l.date + 'T00:00').toLocaleDateString('en-GB', { weekday: 'short', day: 'numeric', month: 'long' }) + ', ' + l.time;
+
+function render() {
+  lessons.sort((a, b) => (a.date + a.time).localeCompare(b.date + b.time));
+  const lesson = lessons.find(l => l.id === current)
+    || lessons.find(l => l.date >= iso(0)) || lessons[0];
+  current = lesson ? lesson.id : null;
+
+  $('lessons').replaceChildren(...lessons.map(l => {
+    const b = button('', 'lesson', () => { current = l.id; render(); });
+    b.setAttribute('aria-current', l.id === current);
+    b.append(el('span', l.title), el('span', when(l) + ' · ' + l.trainer, 'muted'));
+    const li = el('li'); li.append(b); return li;
+  }));
+
+  $('addPerson').hidden = !lesson;
+  const box = $('detail');
+  if (!lesson) { box.replaceChildren(el('p', 'No classes yet. Add the first one.', 'muted')); return; }
+
+  const count = s => lesson.people.filter(p => p.status === s).length;
+  const list = el('ul');
+  lesson.people.forEach(p => {
+    const li = el('li', '', 'person');
+    li.append(el('strong', p.name));
+    [['yes', 'Present'], ['no', 'Absent']].forEach(([value, label]) => {
+      const b = button(label, 'small' + (p.status === value ? ' on-' + value : ''), () => {
+        p.status = p.status === value ? null : value; save(); render();
+      });
+      b.setAttribute('aria-pressed', p.status === value);
+      li.append(b);
+    });
+    const del = button('✕', 'small', () => {
+      if (!confirm('Remove participant "' + p.name + '"?')) return;
+      lesson.people = lesson.people.filter(x => x !== p); save(); render();
+    });
+    del.setAttribute('aria-label', 'Remove ' + p.name);
+    li.append(del); list.append(li);
+  });
+
+  const actions = el('div', '', 'row');
+  actions.append(
+    button('Mark all present', 'small', () => { lesson.people.forEach(p => p.status = 'yes'); save(); render(); }),
+    button('Delete class', 'small', () => {
+      if (!confirm('Delete class "' + lesson.title + '"?')) return;
+      lessons = lessons.filter(l => l !== lesson); save(); render();
+    }));
+
+  box.replaceChildren(
+    el('h2', lesson.title),
+    el('p', when(lesson) + ' · ' + lesson.trainer, 'muted'),
+    el('p', `Total: ${lesson.people.length} · Present: ${count('yes')} · Absent: ${count('no')} · Not marked: ${count(null)}`, 'stats'),
+    actions,
+    lesson.people.length ? list : el('p', 'No participants yet.', 'muted'));
+}
+
+$('addLesson').onsubmit = e => {
+  e.preventDefault();
+  const f = Object.fromEntries(new FormData(e.target));
+  if (!f.title.trim() || !f.trainer.trim()) return;
+  const l = { id: uid(), title: f.title.trim(), trainer: f.trainer.trim(), date: f.date, time: f.time, people: [] };
+  lessons.push(l); current = l.id; e.target.reset(); save(); render();
+};
+$('addPerson').onsubmit = e => {
+  e.preventDefault();
+  const name = new FormData(e.target).get('person').trim();
+  const lesson = lessons.find(l => l.id === current);
+  if (!name || !lesson) return;
+  lesson.people.push({ id: uid(), name, status: null }); e.target.reset(); save(); render();
+};
+render();
+</script>
+</body>
+</html>
