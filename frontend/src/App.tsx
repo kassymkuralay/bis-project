@@ -1678,7 +1678,7 @@ function App() {
             onViewClass={(gymClass) => { navigateToPage("classes"); openClassDetails(gymClass); }}
           />
         )}
-        {page === "memberships" && user && <MembershipsPage token={token} user={user} manager={isManager} language={language} t={t} onManagePaymentMethods={() => navigateToPage("profile")} onPurchaseCompleted={() => token ? loadBookings(token) : Promise.resolve()} />}
+        {page === "memberships" && user && <MembershipsPage token={token} user={user} manager={isManager} language={language} t={t} onManagePaymentMethods={() => navigateToPage("profile")} onBrowseClasses={() => navigateToPage("classes")} onPurchaseCompleted={async () => { if (token) await Promise.all([loadBookings(token), loadBookingHistory(token), loadPaymentHistory(token)]); }} />}
         {page === "recovery" && <PasswordRecoveryPage language={language} t={t} onComplete={() => { setAuthMode("login"); navigateToPage("dashboard", "account-card"); }} />}
 
         {page === "profile" && user && (
@@ -2141,7 +2141,9 @@ const apiErrorTranslations: Record<string, TranslationKey> = {
   "This class is free. No payment is needed.": "errorPaymentNotNeeded",
   "Cancel the old pending checkout before starting a demo payment.": "errorPendingPaymentCancel",
   "You already have a pending or active membership for this access scope.": "errorMembershipAlreadyActive",
+  "You already have a pending or active membership.": "errorMembershipAlreadyActive",
   "Select an active branch for this membership.": "errorSelectActiveBranch",
+  "Use secure checkout before booking this paid class.": "errorSecureCheckoutRequired",
   "There is no active booking to cancel.": "errorNoActiveBooking",
   "Class fields cannot be empty.": "errorClassFieldsEmpty",
   "The current PostgreSQL classes table has no description or location columns. Those fields must remain empty until an approved additive metadata migration is applied.": "errorClassMetadataUnsupported",

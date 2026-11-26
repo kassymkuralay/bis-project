@@ -489,6 +489,8 @@ class BookingOut(BaseModel):
     status: str
     created_at: datetime | None = None
     gym_class: GymClassOut
+    booking_type: Literal["single_session", "membership", "free"] = "single_session"
+    membership_name: str | None = None
 
 
 class BookingHistoryEventOut(BaseModel):
@@ -497,6 +499,8 @@ class BookingHistoryEventOut(BaseModel):
     status: str
     created_at: datetime | None = None
     gym_class: GymClassOut
+    booking_type: Literal["single_session", "membership", "free"] = "single_session"
+    membership_name: str | None = None
 
 
 class AdminUserCreate(BaseModel):
@@ -704,6 +708,62 @@ class MembershipOut(BaseModel):
     end_date: date | None
     status: Literal["pending", "active", "expired", "cancelled"]
     payment_id: int | None
+    description: str | None = None
+    cancel_at_period_end: bool = False
+    days_remaining: int = 0
+    lifecycle_available: bool = False
+    scheduled_plan_id: int | None = None
+    scheduled_plan_name: str | None = None
+    scheduled_plan_description: str | None = None
+    scheduled_duration_months: int | None = None
+    scheduled_access_scope: AccessScope | None = None
+    scheduled_branch_id: int | None = None
+    scheduled_branch_name: str | None = None
+    scheduled_effective_on: date | None = None
+    scheduled_payment_id: int | None = None
+
+
+class MembershipChangePreviewOut(BaseModel):
+    membership_id: int
+    current_plan_name: str
+    target_plan_id: int
+    target_plan_name: str
+    target_price: Decimal
+    target_duration_months: int
+    target_description: str | None
+    target_access_scope: AccessScope
+    target_branch_id: int | None
+    target_branch_name: str | None
+    change_type: Literal["upgrade", "downgrade"]
+    amount: Decimal
+    currency: str = "KZT"
+    effective_on: date
+    remaining_days: int
+
+
+class MembershipActionOut(BaseModel):
+    membership_id: int
+    action: Literal["purchased", "upgraded", "downgrade_scheduled", "renewed"]
+    payment_id: int | None = None
+    amount: Decimal
+    effective_on: date
+    activated: bool = True
+
+
+class MembershipHistoryOut(BaseModel):
+    id: int
+    event_type: Literal[
+        "purchased", "upgraded", "downgrade_scheduled", "plan_change_cancelled",
+        "renewed", "cancelled", "reactivated", "expiration_reminder", "expired",
+        "plan_change_applied",
+    ]
+    plan_name: str
+    amount: Decimal
+    payment_method: str | None = None
+    payment_status: str | None = None
+    effective_on: date | None = None
+    created_at: datetime | None = None
+    currency: str = "KZT"
 
 
 class DemoPaymentSelection(BaseModel):
@@ -717,8 +777,18 @@ class DemoPaymentSelection(BaseModel):
         return self
 
 
+class MembershipOperationInput(DemoPaymentSelection):
+    operation_key: str = Field(min_length=16, max_length=100)
+
+
+class MembershipPlanChangeInput(MembershipOperationInput):
+    target_plan_id: int = Field(ge=1)
+    branch_id: int | None = Field(default=None, ge=1)
+
+
 class MembershipCheckoutInput(DemoPaymentSelection):
     branch_id: int | None = Field(default=None, ge=1)
+    operation_key: str | None = Field(default=None, min_length=16, max_length=100)
 
 
 class MembershipCheckoutOut(BaseModel):

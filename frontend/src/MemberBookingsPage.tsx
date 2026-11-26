@@ -194,6 +194,9 @@ export function BookingCard(props: {
       <div className="dashboard-booking-main">
         <div className="dashboard-booking-kicker">{props.kicker ?? t.upcomingClasses}</div>
         <h4>{gymClass.title}</h4>
+        <p className="dashboard-booking-type">{booking.booking_type === "membership"
+          ? `${t.membershipIncludedClass}${booking.membership_name ? ` · ${booking.membership_name}` : ""}`
+          : booking.booking_type === "free" ? t.freeClassUseBooking : t.membershipSingleSessionTitle}</p>
         <div className="dashboard-booking-facts">
           <span><strong>{t.trainer}:</strong> {gymClass.trainer || t.notAvailable}</span>
           <span><strong>{t.dateAndTime}:</strong> <time dateTime={gymClass.starts_at}>{date} · {time}</time></span>

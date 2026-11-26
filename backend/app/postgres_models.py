@@ -575,6 +575,12 @@ class PgMembership(PostgresBase):
             postgresql_where=text("status IN ('pending', 'active')"),
             sqlite_where=text("status IN ('pending', 'active')"),
         ),
+        Index(
+            "memberships_one_pending_or_active_member_idx",
+            "member_id", unique=True,
+            postgresql_where=text("status IN ('pending', 'active')"),
+            sqlite_where=text("status IN ('pending', 'active')"),
+        ),
     )
 
     id: Mapped[int] = mapped_column("membership_id", Integer, Identity(), primary_key=True)
@@ -596,6 +602,129 @@ class PgMembershipBookingUsage(PostgresBase):
     booking_id: Mapped[int] = mapped_column(ForeignKey("bookings.booking_id", ondelete="CASCADE"), primary_key=True)
     membership_id: Mapped[int] = mapped_column(ForeignKey("memberships.membership_id", ondelete="RESTRICT"))
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=False), server_default=text("timezone('UTC', CURRENT_TIMESTAMP)"))
+
+
+class PgMembershipBookingEvent(PostgresBase):
+    """Immutable link preserving which membership covered each booking event."""
+
+    __tablename__ = "membership_booking_event_links"
+    __table_args__ = (Index("membership_booking_event_membership_idx", "membership_id"),)
+
+    event_id: Mapped[int] = mapped_column(
+        ForeignKey("booking_events.event_id", ondelete="CASCADE"), primary_key=True
+    )
+    membership_id: Mapped[int] = mapped_column(
+        ForeignKey("memberships.membership_id", ondelete="RESTRICT")
+    )
+    plan_name: Mapped[str | None] = mapped_column(String(120), nullable=True)
+
+
+class PgMembershipCancellationState(PostgresBase):
+    """Current end-of-period cancellation preference; event history stays append-only."""
+
+    __tablename__ = "membership_cancellation_state"
+
+    membership_id: Mapped[int] = mapped_column(
+        ForeignKey("memberships.membership_id", ondelete="RESTRICT"), primary_key=True
+    )
+    cancel_at_period_end: Mapped[bool] = mapped_column(Boolean, server_default=text("false"))
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=False), server_default=text("timezone('UTC', CURRENT_TIMESTAMP)")
+    )
+
+
+class PgMembershipPlanChange(PostgresBase):
+    """A future plan change; paid when its target plan has a price."""
+
+    __tablename__ = "membership_plan_changes"
+    __table_args__ = (
+        CheckConstraint(
+            "status IN ('scheduled', 'cancelled', 'applied')",
+            name="membership_plan_changes_status_check",
+        ),
+        CheckConstraint(
+            "(target_access_scope = 'all_branches' AND target_branch_id IS NULL) OR "
+            "(target_access_scope = 'single_branch' AND target_branch_id IS NOT NULL)",
+            name="membership_plan_changes_scope_branch_check",
+        ),
+        Index(
+            "membership_plan_changes_one_scheduled_idx", "membership_id", unique=True,
+            postgresql_where=text("status = 'scheduled'"),
+            sqlite_where=text("status = 'scheduled'"),
+        ),
+        Index("membership_plan_changes_effective_idx", "status", "effective_on"),
+    )
+
+    id: Mapped[int] = mapped_column("plan_change_id", Integer, Identity(), primary_key=True)
+    membership_id: Mapped[int] = mapped_column(
+        ForeignKey("memberships.membership_id", ondelete="RESTRICT")
+    )
+    target_plan_id: Mapped[int] = mapped_column(
+        ForeignKey("membership_plans.plan_id", ondelete="RESTRICT")
+    )
+    target_access_scope: Mapped[str] = mapped_column(String(20))
+    target_branch_id: Mapped[int | None] = mapped_column(
+        ForeignKey("branches.branch_id", ondelete="RESTRICT"), nullable=True
+    )
+    payment_id: Mapped[int | None] = mapped_column(
+        ForeignKey("payments.payment_id", ondelete="RESTRICT"), nullable=True, unique=True
+    )
+    effective_on: Mapped[date] = mapped_column(Date)
+    status: Mapped[str] = mapped_column(String(20), server_default=text("'scheduled'"))
+    operation_key: Mapped[str] = mapped_column(String(100), unique=True)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=False), server_default=text("timezone('UTC', CURRENT_TIMESTAMP)")
+    )
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=False), server_default=text("timezone('UTC', CURRENT_TIMESTAMP)")
+    )
+
+
+class PgMembershipEvent(PostgresBase):
+    """Immutable, member-scoped history of membership lifecycle transitions."""
+
+    __tablename__ = "membership_events"
+    __table_args__ = (
+        CheckConstraint(
+            "event_type IN ('purchased', 'upgraded', 'downgrade_scheduled', "
+            "'plan_change_cancelled', 'renewed', 'cancelled', 'reactivated', "
+            "'expiration_reminder', 'expired', 'plan_change_applied')",
+            name="membership_events_type_check",
+        ),
+        CheckConstraint("amount >= 0", name="membership_events_amount_check"),
+        CheckConstraint("access_scope IN ('single_branch', 'all_branches')", name="membership_events_scope_check"),
+        Index("membership_events_membership_created_idx", "membership_id", text("created_at DESC")),
+        Index("membership_events_payment_idx", "payment_id"),
+        Index(
+            "membership_events_expiration_notice_idx", "membership_id", "event_type", "effective_on",
+            unique=True,
+            postgresql_where=text("event_type IN ('expiration_reminder', 'expired')"),
+            sqlite_where=text("event_type IN ('expiration_reminder', 'expired')"),
+        ),
+    )
+
+    id: Mapped[int] = mapped_column("event_id", Integer, Identity(), primary_key=True)
+    membership_id: Mapped[int] = mapped_column(
+        ForeignKey("memberships.membership_id", ondelete="RESTRICT")
+    )
+    event_type: Mapped[str] = mapped_column(String(40))
+    plan_id: Mapped[int | None] = mapped_column(
+        ForeignKey("membership_plans.plan_id", ondelete="RESTRICT"), nullable=True
+    )
+    plan_name: Mapped[str] = mapped_column(String(120))
+    access_scope: Mapped[str] = mapped_column(String(20))
+    branch_id: Mapped[int | None] = mapped_column(
+        ForeignKey("branches.branch_id", ondelete="RESTRICT"), nullable=True
+    )
+    amount: Mapped[Decimal] = mapped_column(Numeric(10, 2), server_default=text("0"))
+    payment_id: Mapped[int | None] = mapped_column(
+        ForeignKey("payments.payment_id", ondelete="RESTRICT"), nullable=True
+    )
+    effective_on: Mapped[date | None] = mapped_column(Date, nullable=True)
+    event_key: Mapped[str] = mapped_column(String(120), unique=True)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=False), server_default=text("timezone('UTC', CURRENT_TIMESTAMP)")
+    )
 
 
 class PgPaymentMethod(PostgresBase):

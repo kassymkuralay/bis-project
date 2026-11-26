@@ -27,7 +27,6 @@ export default function ClassDetailsModal(props: {
   const { gymClass, language, t } = props;
   const translationsRef = useRef(t);
   translationsRef.current = t;
-  const [membershipChoice, setMembershipChoice] = useState("");
   const [confirmingAction, setConfirmingAction] = useState<"book" | "cancel" | null>(null);
   const [reviews, setReviews] = useState<ClassReview[]>([]);
   const [reviewsLoading, setReviewsLoading] = useState(false);
@@ -51,19 +50,29 @@ export default function ClassDetailsModal(props: {
   const canBook = !props.user || props.user.role === "member";
   const full = gymClass.remaining_capacity <= 0;
   const classStarted = Number.isFinite(start.getTime()) && start.getTime() <= Date.now();
+  const classDay = Number.isFinite(start.getTime()) ? start.toISOString().slice(0, 10) : "";
   const eligibleMemberships = useMemo(() => {
-    if (!gymClass.branch_id) return [];
-    const now = new Date();
-    const today = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}-${String(now.getDate()).padStart(2, "0")}`;
-    return props.memberships.filter((membership) =>
-      membership.status === "active" &&
-      membership.start_date !== null && membership.end_date !== null &&
-      membership.start_date <= today && membership.end_date >= today &&
-      (membership.access_scope === "all_branches" || membership.branch_id === gymClass.branch_id),
-    );
-  }, [gymClass.branch_id, props.memberships]);
+    if (!classDay || !gymClass.branch_id) return [];
+    return props.memberships.filter((membership) => {
+      if (membership.status !== "active") return false;
+      const currentPeriodCovers = Boolean(
+        membership.start_date && membership.end_date &&
+        membership.start_date <= classDay && membership.end_date >= classDay,
+      ) && (membership.access_scope === "all_branches" || membership.branch_id === gymClass.branch_id);
+      if (currentPeriodCovers) return true;
+      const effectiveOn = membership.scheduled_effective_on;
+      if (!effectiveOn || !membership.scheduled_plan_id || effectiveOn > classDay) return false;
+      const effective = new Date(`${effectiveOn}T00:00:00Z`);
+      effective.setUTCMonth(effective.getUTCMonth() + (membership.scheduled_duration_months ?? 0));
+      const scheduledEnd = effective.toISOString().slice(0, 10);
+      return scheduledEnd >= classDay && (
+        membership.scheduled_access_scope === "all_branches" ||
+        (membership.scheduled_access_scope === "single_branch" && membership.scheduled_branch_id === gymClass.branch_id)
+      );
+    });
+  }, [classDay, gymClass.branch_id, props.memberships]);
 
-  useEffect(() => { setMembershipChoice(""); setConfirmingAction(null); }, [gymClass.id]);
+  useEffect(() => { setConfirmingAction(null); }, [gymClass.id]);
 
   const [reviewsReload, setReviewsReload] = useState(0);
 
@@ -100,16 +109,21 @@ export default function ClassDetailsModal(props: {
       else setConfirmingAction("cancel");
       return;
     }
-    const needsConfirmation = Boolean(membershipChoice) || amount === 0;
+    const coveredMembership = eligibleMemberships[0];
+    if (coveredMembership) {
+      props.onBook(gymClass, coveredMembership.id);
+      return;
+    }
+    const needsConfirmation = amount === 0;
     if (needsConfirmation && confirmingAction !== "book") {
       setConfirmingAction("book");
       return;
     }
-    props.onBook(gymClass, membershipChoice ? Number(membershipChoice) : undefined);
+    props.onBook(gymClass);
   }
 
   const priceKnown = amount !== null && Number.isFinite(amount);
-  const selectedMembership = eligibleMemberships.find((membership) => String(membership.id) === membershipChoice);
+  const selectedMembership = eligibleMemberships[0];
 
   return (
     <div className="class-details-backdrop" onMouseDown={(event) => { if (event.target === event.currentTarget) props.onClose(); }}>
@@ -125,7 +139,7 @@ export default function ClassDetailsModal(props: {
         {props.booked ? <div className="class-booking-context is-confirmed" role="status">{t.statusBooked} · {t.alreadyBookedMessage}</div>
           : classStarted ? <div className="class-booking-context is-unavailable" role="status">{t.classAlreadyStarted}</div>
           : full ? <div className="class-booking-context is-unavailable" role="status">{t.full} · {t.classFullBookingUnavailable}</div>
-            : selectedMembership ? <div className="class-booking-context is-covered" role="status">{t.membershipCovered}: {selectedMembership.plan_name}</div>
+            : selectedMembership ? <div className="class-booking-context is-covered" role="status">{t.membershipIncludedClass}: {selectedMembership.scheduled_effective_on && classDay >= selectedMembership.scheduled_effective_on ? selectedMembership.scheduled_plan_name : selectedMembership.plan_name}</div>
               : amount !== null && amount > 0 ? <div className="class-booking-context">{t.individualPayment}: <strong>{priceText}</strong></div>
                 : amount === 0 ? <div className="class-booking-context">{t.freeClassUseBooking}</div>
                   : <div className="class-booking-context is-unavailable">{t.priceUnavailable}</div>}
@@ -159,19 +173,12 @@ export default function ClassDetailsModal(props: {
                 : <p className="class-reviews-note">{t.classReviewsEmpty}</p>}
         </section>
         <div className="class-details-actions">
-          {canBook && !props.booked && eligibleMemberships.length > 0 && <label className="class-membership-choice">
-            {t.bookingPaymentOption}
-            <select value={membershipChoice} onChange={(event) => setMembershipChoice(event.target.value)} disabled={props.loading || props.busy}>
-              <option value="">{t.individualPayment}</option>
-              {eligibleMemberships.map((membership) => <option key={membership.id} value={membership.id}>{membership.plan_name} · {t.membershipCovered}</option>)}
-            </select>
-          </label>}
           {canBook && <button
             type="button"
             className={`book-button ${props.booked ? "is-booked" : ""}`}
             onClick={continueBooking}
             disabled={props.loading || props.busy || (full && !props.booked) || (!props.booked && (!priceKnown || classStarted))}
-          >{confirmingAction === "book" ? t.confirmBooking : confirmingAction === "cancel" ? t.confirmCancellation : props.booked ? t.cancel : classStarted ? t.classAlreadyStarted : !props.user ? t.signInToBook : membershipChoice || amount === 0 ? t.book : t.continueToPayment}<span aria-hidden="true">{props.booked ? "×" : "↗"}</span></button>}
+          >{confirmingAction === "book" ? t.confirmBooking : confirmingAction === "cancel" ? t.confirmCancellation : props.booked ? t.cancel : classStarted ? t.classAlreadyStarted : !props.user ? t.signInToBook : selectedMembership || amount === 0 ? t.book : t.continueToPayment}<span aria-hidden="true">{props.booked ? "×" : "↗"}</span></button>}
           <button type="button" className="outline-button" onClick={props.onClose}>{t.close}</button>
         </div>
         {confirmingAction && <div className="class-action-confirmation" role="status">
