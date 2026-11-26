@@ -1,0 +1,6 @@
+import type { Language } from "./types";
+export const promoCopy: Record<Language, Record<string, string>> = {
+  en: { label: "Promo code", apply: "Apply", remove: "Remove", discount: "Discount", applied: "Promo code applied", invalid: "This code is invalid or unavailable.", unavailable: "Promo codes are temporarily unavailable. Try again later or remove the code to continue.", retry: "Apply the code again before paying.", empty: "Enter a promo code.", original: "Original price" },
+  ru: { label: "Промокод", apply: "Применить", remove: "Убрать", discount: "Скидка", applied: "Промокод применён", invalid: "Промокод недействителен или недоступен.", unavailable: "Промокоды временно недоступны. Попробуйте позже или уберите код, чтобы продолжить.", retry: "Примените промокод заново перед оплатой.", empty: "Введите промокод.", original: "Цена без скидки" },
+  kk: { label: "Промокод", apply: "Қолдану", remove: "Алып тастау", discount: "Жеңілдік", applied: "Промокод қолданылды", invalid: "Промокод жарамсыз немесе қолжетімсіз.", unavailable: "Промокодтар уақытша қолжетімсіз. Кейінірек қайталаңыз немесе жалғастыру үшін кодты алып тастаңыз.", retry: "Төлем алдында промокодты қайта қолданыңыз.", empty: "Промокодты енгізіңіз.", original: "Жеңілдіксіз баға" },
+};

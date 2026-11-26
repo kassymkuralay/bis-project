@@ -1427,6 +1427,53 @@ class PostgresSchemaApiTests(unittest.TestCase):
             self.assertEqual(db.query(PgBooking).count(), before_bookings)
         self.assertEqual(self.call("POST", "/api/me/payment-methods/setup", "member")[0], 410)
 
+    def test_promo_quote_and_checkout_store_the_server_discount(self):
+        path = f"/api/classes/{self.ids['class']}"
+        with patch.dict(os.environ, {"PROMO_CODES_JSON": '{"WELCOME10":10}'}):
+            status_code, quote = self.call("POST", path + "/promo-quote", "member", {"code": " welcome10 "})
+            self.assertEqual(status_code, 200)
+            self.assertEqual(quote["total"], "2250.00")
+            self.assertEqual(quote["discount"], "250.00")
+            code, paid = self.call("POST", path + "/checkout", "member", {
+                "payment_method": "apple_pay", "promo_code": quote["code"],
+                "promo_expected_total": quote["total"], "amount": "1.00",
+            })
+            self.assertEqual(code, 201, paid)
+            self.assertEqual(Decimal(str(paid["amount"])), Decimal("2250.00"))
+        with self.sessions() as db:
+            payment = db.scalar(select(PgPayment).where(PgPayment.id == paid["id"]))
+            self.assertEqual(payment.amount, Decimal("2250.00"))
+            self.assertEqual(db.get(PgBooking, payment.booking_id).status, "confirmed")
+
+    def test_promo_rejects_unknown_changed_and_removed_codes_without_writes(self):
+        path = f"/api/classes/{self.ids['class']}"
+        for codes, code, expected, status_code in [
+            ('{}', "UNKNOWN", "2250.00", 400),
+            ('{"WELCOME10":20}', "WELCOME10", "2250.00", 409),
+            ('{"WELCOME10":10}', "WELCOME10", None, 409),
+            ('{"WELCOME10":100}', "WELCOME10", "0.01", 503),
+        ]:
+            with patch.dict(os.environ, {"PROMO_CODES_JSON": codes}):
+                result = self.call("POST", path + "/checkout", "member", {
+                    "payment_method": "apple_pay", "promo_code": code, "promo_expected_total": expected,
+                })
+                self.assertEqual(result[0], status_code, result)
+        with self.sessions() as db:
+            self.assertEqual(db.scalar(select(func.count()).select_from(PgPayment)), 0)
+            self.assertEqual(db.scalar(select(func.count()).select_from(PgBooking)), 0)
+
+    def test_promo_quote_requires_member_and_current_class_price(self):
+        path = f"/api/classes/{self.ids['class']}"
+        with patch.dict(os.environ, {"PROMO_CODES_JSON": '{"WELCOME10":10}'}):
+            self.assertEqual(self.call("POST", path + "/promo-quote", body={"code": "WELCOME10"})[0], 401)
+            self.assertEqual(self.call("POST", path + "/promo-quote", "staff", {"code": "WELCOME10"})[0], 403)
+            with self.sessions() as db:
+                db.get(PgClass, self.ids['class']).price = Decimal("3000.00")
+                db.commit()
+            self.assertEqual(self.call("POST", path + "/checkout", "member", {
+                "payment_method": "apple_pay", "promo_code": "WELCOME10", "promo_expected_total": "2250.00",
+            })[0], 409)
+
     def test_demo_payment_rejects_missing_or_foreign_methods_without_creating_records(self):
         with self.sessions() as db:
             before = db.query(PgPayment).count()

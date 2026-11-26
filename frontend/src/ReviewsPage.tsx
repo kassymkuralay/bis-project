@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { ApiError, api } from "./api";
 import type { Language, ReviewableClass } from "./types";
 import type { messages } from "./i18n";
+import "./reviews.css";
 import { formatLocalizedDate } from "./dateFormat";
 
 type Translations = typeof messages.en;
@@ -27,6 +28,7 @@ export default function ReviewsPage(props: { token: string; language: Language; 
 
   useEffect(() => {
     let active = true;
+    setLoading(true); setError(""); setNotice(""); setItems([]);
     api.reviewableClasses(props.token).then((rows) => {
       if (!active) return;
       setItems(rows);
@@ -41,6 +43,7 @@ export default function ReviewsPage(props: { token: string; language: Language; 
   }, [props.token]);
 
   async function save(item: ReviewableClass) {
+    if (busyId !== null) return;
     setBusyId(item.booking_id);
     setError("");
     setNotice("");
@@ -70,11 +73,21 @@ export default function ReviewsPage(props: { token: string; language: Language; 
             <div className="reviewable-class-heading"><div><span>{date}</span><h3>{item.gym_class.title}</h3><small>{props.t.trainer}: {item.gym_class.trainer || props.t.notAvailable}</small></div>
               {item.review && <span className="review-rating" aria-label={`${item.review.rating} / 5`}>{"★".repeat(item.review.rating)}{"☆".repeat(5 - item.review.rating)}</span>}
             </div>
-            <label>{props.t.reviewRating}<select value={ratings[item.booking_id] ?? 5} onChange={(event) => setRatings((current) => ({ ...current, [item.booking_id]: Number(event.target.value) }))} disabled={busyId === item.booking_id}>
-              {[5, 4, 3, 2, 1].map((rating) => <option key={rating} value={rating}>{rating} / 5</option>)}
-            </select></label>
-            <label>{props.t.reviewComment}<textarea maxLength={2000} rows={3} value={comments[item.booking_id] ?? ""} onChange={(event) => setComments((current) => ({ ...current, [item.booking_id]: event.target.value }))} disabled={busyId === item.booking_id} /></label>
-            <button className="outline-button" type="button" onClick={() => void save(item)} disabled={busyId === item.booking_id}>{busyId === item.booking_id ? props.t.saving : item.review ? props.t.reviewUpdate : props.t.reviewSubmit}<span aria-hidden="true">↗</span></button>
+            <fieldset className="review-stars" disabled={busyId !== null}>
+              <legend>{props.t.reviewRating}</legend>
+              <div className="review-stars-options">
+                {[1, 2, 3, 4, 5].map((rating) => <label key={rating} className="review-star-option">
+                  <input type="radio" name={`rating-${item.booking_id}`} value={rating}
+                    checked={(ratings[item.booking_id] ?? 5) === rating}
+                    onChange={() => setRatings((current) => ({ ...current, [item.booking_id]: rating }))}
+                    aria-label={`${rating} / 5`} />
+                  <span aria-hidden="true" className={rating <= (ratings[item.booking_id] ?? 5) ? "is-selected" : ""}>★</span>
+                </label>)}
+                <output aria-live="polite">{ratings[item.booking_id] ?? 5} / 5</output>
+              </div>
+            </fieldset>
+            <label>{props.t.reviewComment}<textarea maxLength={2000} rows={3} value={comments[item.booking_id] ?? ""} onChange={(event) => setComments((current) => ({ ...current, [item.booking_id]: event.target.value }))} disabled={busyId !== null} /></label>
+            <button className="outline-button" type="button" onClick={() => void save(item)} disabled={busyId !== null}>{busyId === item.booking_id ? props.t.saving : item.review ? props.t.reviewUpdate : props.t.reviewSubmit}<span aria-hidden="true">↗</span></button>
           </article>;
         })}</div>}
   </section>;

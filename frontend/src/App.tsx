@@ -1,5 +1,6 @@
 import { lazy, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { FormEvent, MouseEvent } from "react";
+import type { PromoQuote } from "./api";
 import { api, ApiError } from "./api";
 import {
   selectionAfterBranchChange,
@@ -528,13 +529,13 @@ function App() {
     window.scrollTo({ top: 0, behavior: "smooth" });
   }
 
-  async function startClassCheckout(choice: PaymentChoice): Promise<boolean> {
+  async function startClassCheckout(choice: PaymentChoice, promo?: PromoQuote): Promise<boolean> {
     if (!token || !checkoutClass) return false;
     setBusy(true);
     setCheckoutError("");
     setCheckoutNotice("");
     try {
-      await api.demoPayClass(token, checkoutClass.id, choice);
+      await api.demoPayClass(token, checkoutClass.id, choice, promo);
       setCheckoutNotice(t.demoPaymentSuccess);
       await refresh();
       try { setCheckoutClass(await api.classDetails(checkoutClass.id)); }
@@ -2139,6 +2140,9 @@ const apiErrorTranslations: Record<string, TranslationKey> = {
   "Only an active booking can be paid.": "errorOnlyActiveBooking",
   "This class does not require individual payment.": "errorPaymentNotNeeded",
   "This class is free. No payment is needed.": "errorPaymentNotNeeded",
+  "This promo code is invalid or unavailable.": "errorPromoInvalid",
+  "Promo codes are temporarily unavailable.": "errorPromoUnavailable",
+  "Apply the promo code again before paying.": "errorPromoReapply",
   "Cancel the old pending checkout before starting a demo payment.": "errorPendingPaymentCancel",
   "You already have a pending or active membership for this access scope.": "errorMembershipAlreadyActive",
   "Select an active branch for this membership.": "errorSelectActiveBranch",
