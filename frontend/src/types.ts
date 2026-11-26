@@ -97,6 +97,41 @@ export interface MyBookingPayment {
 }
 
 /** POST /api/payments and GET /api/admin/payments */
+// Admin payment dashboard (Week 13): GET /api/admin/payment-stats
+export interface PaymentStatsBreakdown {
+  label: string;
+  revenue: string; // Decimal from the backend, e.g. "3000.00"
+  count: number;
+}
+
+export interface PaymentStats {
+  days: number;
+  totals: {
+    revenue: string;
+    paid_count: number;
+    refunded_amount: string;
+    refunded_count: number;
+    pending_count: number;
+    failed_count: number;
+    average_payment: string;
+    period_revenue: string;
+    previous_period_revenue: string;
+    currency: string;
+  };
+  revenue_by_day: { date: string; revenue: string; count: number }[];
+  revenue_by_method: PaymentStatsBreakdown[];
+  revenue_by_source: PaymentStatsBreakdown[];
+  top_items: PaymentStatsBreakdown[];
+  memberships: {
+    available: boolean;
+    active: number;
+    pending: number;
+    expired: number;
+    cancelled: number;
+    active_by_plan: { plan_name: string; count: number }[];
+  };
+}
+
 export interface PaymentRecord {
   id: number;
   booking_id: number | null;

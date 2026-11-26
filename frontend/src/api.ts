@@ -26,6 +26,7 @@ import type {
   PaymentHistoryItem,
   PaymentChoice,
   PaymentRecord,
+  PaymentStats,
   SavedPaymentMethod,
   Role,
   Trainer,
@@ -287,6 +288,12 @@ export const api = {
   cancelScheduledMembershipChange: (token: string, id: number) => request<void>(`/api/me/memberships/${id}/scheduled-change`, token, json("DELETE")),
   adminPayments: (token: string) =>
     request<PaymentRecord[]>("/api/admin/payments", token),
+  // Week 13: admin payment dashboard
+  adminPaymentStats: (token: string, days: number, tzOffsetMinutes: number) =>
+    request<PaymentStats>(
+      "/api/admin/payment-stats?days=" + days + "&tz_offset_minutes=" + tzOffsetMinutes,
+      token,
+    ),
 };
 
 export { ApiError };

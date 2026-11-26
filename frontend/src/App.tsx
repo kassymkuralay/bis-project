@@ -20,6 +20,7 @@ const CheckoutPage = lazy(() => import("./CheckoutPage"));
 const TrainersPage = lazy(() => import("./TrainersPage"));
 const AdminOverview = lazy(() => import("./AdminOverview"));
 const AdminPayments = lazy(() => import("./AdminPayments"));
+const PaymentStatsDashboard = lazy(() => import("./PaymentStatsDashboard"));
 const DashboardPage = lazy(() => import("./DashboardPage"));
 const MemberBookingsPage = lazy(() => import("./MemberBookingsPage"));
 const TrainerDashboardPage = lazy(() => import("./TrainerDashboardPage"));
@@ -2009,6 +2010,7 @@ function App() {
         )}
 
         {page === "adminBookings" && isAdmin && token && <AdminOverview token={token} language={language} view="bookings" />}
+        {page === "adminPayments" && isAdmin && token && <PaymentStatsDashboard token={token} language={language} />}
         {page === "adminPayments" && isAdmin && token && <AdminPayments token={token} language={language} />}
 
         {page === "users" && isAdmin && (
