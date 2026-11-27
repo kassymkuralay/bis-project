@@ -10,9 +10,12 @@
 .payment-chart-axis { stroke: var(--line); stroke-width: 1; }
 .payment-chart-grid { stroke: var(--line); stroke-width: 1; stroke-dasharray: 3 4; }
 .payment-chart-label { font-size: 10px; fill: var(--muted); font-variant-numeric: tabular-nums; }
-.payment-chart-bar rect:last-of-type { fill: var(--dark); }
-.payment-chart-bar:hover rect:last-of-type,
-.payment-chart-bar:focus rect:last-of-type { fill: #6f8d1a; }
+/* Invisible hover/focus target over the whole day column (never painted). */
+.payment-chart-hit { fill: transparent; }
+.payment-chart-fill { fill: var(--dark); }
+.payment-chart-bar:hover .payment-chart-fill,
+.payment-chart-bar:focus .payment-chart-fill { fill: #6f8d1a; }
+.payment-chart-bar:hover .payment-chart-hit { fill: rgba(17, 22, 18, 0.04); }
 .payment-chart-bar:focus { outline: none; }
 
 .payment-stats-table-toggle { font-size: 11px; margin: 0 0 20px; padding: 0; text-decoration: underline; background: none; border: 0; cursor: pointer; color: var(--muted); }

@@ -276,9 +276,9 @@ function DailyRevenueChart(props: {
             <g key={row.date} tabIndex={value > 0 ? 0 : -1} className="payment-chart-bar">
               <title>{shortDate(row.date)}: {money(value)} · {row.count} {props.paymentsWord}</title>
               {/* invisible hit target taller than the bar */}
-              <rect x={index * slot} y={top} width={slot} height={plotHeight} fill="transparent" />
+              <rect className="payment-chart-hit" x={index * slot} y={top} width={slot} height={plotHeight} />
               {barHeight > 0 && (
-                <rect x={x} y={top + plotHeight - barHeight} width={barWidth} height={barHeight} rx="2" />
+                <rect className="payment-chart-fill" x={x} y={top + plotHeight - barHeight} width={barWidth} height={barHeight} rx="2" />
               )}
               {index % labelEvery === 0 && (
                 <text x={index * slot + slot / 2} y={height - 6} textAnchor="middle" className="payment-chart-label">
