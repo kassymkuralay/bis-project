@@ -1,5 +1,8 @@
 import { useEffect, useRef, useState } from "react";
-import { api } from "./api";
+import { api, ApiError } from "./api";
+import type { PromoQuote } from "./api";
+import { promoCopy } from "./promoCopy";
+import "./promotions.css";
 import type { GymClass, Language, PaymentChoice, SavedPaymentMethod, User } from "./types";
 import type { messages } from "./i18n";
 import { formatLocalizedDate } from "./dateFormat";
@@ -34,11 +37,48 @@ export default function CheckoutPage(props: {
   error: string;
   notice: string;
   onBack: () => void;
-  onPay: (choice: PaymentChoice) => Promise<boolean>;
+  onPay: (choice: PaymentChoice, promo?: PromoQuote) => Promise<boolean>;
   onSignIn: () => void;
   onManagePaymentMethods: () => void;
 }) {
   const item = props.gymClass;
+  const copy = promoCopy[props.language];
+  const [code, setCode] = useState("");
+  const [quote, setQuote] = useState<PromoQuote | undefined>();
+  const [promoBusy, setPromoBusy] = useState(false);
+  const [promoError, setPromoError] = useState("");
+  const promoVersion = useRef(0);
+  const promoUnapplied = code.trim().length > 0 && !quote;
+
+  useEffect(() => {
+    promoVersion.current += 1;
+    setCode(""); setQuote(undefined); setPromoError(""); setPromoBusy(false);
+    return () => { promoVersion.current += 1; };
+  }, [item?.id, item?.price, props.token]);
+
+  async function applyPromo() {
+    if (!item || promoBusy || props.busy) return;
+    if (!code.trim()) { setPromoError("empty"); return; }
+    const version = ++promoVersion.current;
+    setPromoBusy(true); setPromoError(""); setQuote(undefined);
+    try {
+      const result = await api.promoQuote(props.token, item.id, code.trim());
+      if (version !== promoVersion.current) return;
+      if (!Number.isFinite(Number(result.total)) || Number(result.total) <= 0 || Number(result.discount) <= 0 || Number(result.original) !== Number(item.price)) {
+        setPromoError("retry"); return;
+      }
+      setQuote(result); setCode(result.code);
+    } catch (reason) {
+      if (version === promoVersion.current) setPromoError(reason instanceof ApiError && reason.status === 400 ? "invalid" : "unavailable");
+    } finally {
+      if (version === promoVersion.current) setPromoBusy(false);
+    }
+  }
+
+  function clearPromo() {
+    promoVersion.current += 1;
+    setCode(""); setQuote(undefined); setPromoError(""); setPromoBusy(false);
+  }
   const translationsRef = useRef(props.t);
   translationsRef.current = props.t;
   const amount = item?.price == null ? null : Number(item.price);
@@ -72,8 +112,9 @@ export default function CheckoutPage(props: {
   useEffect(() => { setPaid(false); }, [item?.id]);
 
   async function pay() {
-    if (selectedMethod === "") return;
-    if (await props.onPay(selectedMethod)) setPaid(true);
+    if (selectedMethod === "" || promoBusy || promoUnapplied || paid || props.busy) return;
+    if (await props.onPay(selectedMethod, quote)) setPaid(true);
+    else if (quote) { setQuote(undefined); setPromoError("retry"); }
   }
 
   return (
@@ -124,9 +165,22 @@ export default function CheckoutPage(props: {
             )}
             {!methodsLoading && methods.length === 0 && <button className="text-button" type="button" onClick={props.onManagePaymentMethods}>{props.t.addVisaCard}</button>}
             {methodsError && <div className="message message-error" role="alert">{methodsError}<button type="button" className="text-button" onClick={() => setReloadMethods((value) => value + 1)}>{props.t.retry}</button></div>}
-            <div className="checkout-total"><span>{props.t.checkoutTotal}</span><strong>{money(item.price, props.language, props.t.notAvailable)}</strong></div>
+            {props.user?.role === "member" && priceKnown && !paid && <form className="promo-form" onSubmit={(event) => { event.preventDefault(); void applyPromo(); }}>
+              <label htmlFor="checkout-promo">{copy.label}</label>
+              <div className="promo-controls">
+                <input id="checkout-promo" maxLength={32} autoComplete="off" spellCheck={false} value={code}
+                  disabled={props.busy || promoBusy} aria-invalid={!!promoError} aria-describedby={promoError ? "promo-error" : undefined}
+                  onChange={(event) => { promoVersion.current += 1; setCode(event.target.value); setQuote(undefined); setPromoError(""); }} />
+                <button className="outline-button" type="submit" disabled={props.busy || promoBusy || !!quote}>{promoBusy ? props.t.loading : copy.apply}</button>
+                {code && <button className="text-button" type="button" onClick={clearPromo} disabled={props.busy}>{copy.remove}</button>}
+              </div>
+              {promoError && <p id="promo-error" role="alert">{copy[promoError]}</p>}
+              {quote && <p className="promo-success" role="status">{copy.applied}: {quote.code}</p>}
+            </form>}
+            {quote && <dl className="promo-summary"><div><dt>{copy.original}</dt><dd>{money(quote.original, props.language, props.t.notAvailable)}</dd></div><div><dt>{copy.discount}</dt><dd>−{money(quote.discount, props.language, props.t.notAvailable)}</dd></div></dl>}
+            <div className="checkout-total"><span>{props.t.checkoutTotal}</span><strong>{money(quote?.total ?? item.price, props.language, props.t.notAvailable)}</strong></div>
             {amount === 0 && <p className="checkout-inline-note">{props.t.freeClassUseBooking}</p>}
-            <button className="submit-button checkout-pay-button" type="button" onClick={() => void pay()} disabled={!props.user || !priceKnown || item.remaining_capacity <= 0 || props.busy || paid || selectedMethod === ""}>
+            <button className="submit-button checkout-pay-button" type="button" onClick={() => void pay()} disabled={!props.user || !priceKnown || item.remaining_capacity <= 0 || props.busy || paid || promoBusy || promoUnapplied || selectedMethod === ""}>
               {props.busy ? props.t.saving : paid ? props.t.statusPaid : props.t.payNow}
             </button>
           </aside>

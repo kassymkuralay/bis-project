@@ -35,6 +35,8 @@ import type {
   User,
 } from "./types";
 
+export type PromoQuote = { code: string; original: string; discount: string; total: string };
+
 const API_ROOT = (import.meta.env.VITE_API_URL?.trim().replace(/\/+$/, "")) ||
   (import.meta.env.DEV ? "http://localhost:8000" : "");
 // Render Free services can take a while to wake from sleep. Keep every request
@@ -263,8 +265,13 @@ export const api = {
     ),
   demoPayBooking: (token: string, bookingId: number, choice: PaymentChoice) =>
     request<PaymentRecord>("/api/payments/checkout", token, json("POST", { booking_id: bookingId, ...(typeof choice === "number" ? { payment_method_id: choice } : { payment_method: choice }) })),
-  demoPayClass: (token: string, classId: number, choice: PaymentChoice) =>
-    request<PaymentRecord>("/api/classes/" + classId + "/checkout", token, json("POST", typeof choice === "number" ? { payment_method_id: choice } : { payment_method: choice })),
+  promoQuote: (token: string, classId: number, code: string) =>
+    request<PromoQuote>("/api/classes/" + classId + "/promo-quote", token, json("POST", { code })),
+  demoPayClass: (token: string, classId: number, choice: PaymentChoice, promo?: PromoQuote) =>
+    request<PaymentRecord>("/api/classes/" + classId + "/checkout", token, json("POST", {
+      ...(typeof choice === "number" ? { payment_method_id: choice } : { payment_method: choice }),
+      ...(promo ? { promo_code: promo.code, promo_expected_total: promo.total } : {}),
+    })),
   cancelCheckout: (token: string, paymentId: number) =>
     request<void>("/api/payments/" + paymentId + "/cancel", token, json("POST")),
   paymentMethods: (token: string) => request<SavedPaymentMethod[]>("/api/me/payment-methods", token),

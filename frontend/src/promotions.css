@@ -1,0 +1,10 @@
+.promo-form { display: grid; gap: 8px; margin: 20px 0; }
+.promo-form > label { font-size: 13px; }
+.promo-controls { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.promo-controls input { flex: 1 1 130px; min-width: 0; width: 100%; padding: 12px; font: inherit; border: 1px solid #777e72; border-radius: 4px; }
+.promo-controls input:focus-visible { outline: 2px solid var(--ink, #283328); outline-offset: 2px; }
+.promo-form p { margin: 0; font-size: 13px; color: #a32626; }
+.promo-form p.promo-success { color: #315528; }
+.promo-summary { display: grid; gap: 8px; font-size: 13px; }
+.promo-summary > div { display: flex; justify-content: space-between; gap: 12px; }
+.promo-summary dd { margin: 0; }

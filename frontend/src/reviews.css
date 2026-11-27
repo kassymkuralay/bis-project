@@ -1,0 +1,11 @@
+.review-stars { border: 0; margin: 0; padding: 0; min-width: 0; }
+.review-stars legend { color: #686f62; font-size: 12px; margin-bottom: 8px; }
+.review-stars-options { display: flex; align-items: center; gap: 4px; flex-wrap: wrap; }
+.reviewable-class-card .review-star-option { position: relative; display: block; cursor: pointer; }
+.review-star-option input { position: absolute; opacity: 0; width: 44px; height: 44px; margin: 0; }
+.review-star-option span { display: grid; place-items: center; min-width: 44px; min-height: 44px; font-size: 32px; color: #b6b9af; border-radius: 6px; }
+.review-star-option span.is-selected { color: #936d20; }
+.review-star-option input:focus-visible + span { outline: 2px solid var(--ink, #283328); outline-offset: 2px; }
+.review-star-option:hover span { background: #f4f0e5; }
+.review-stars:disabled { opacity: .6; }
+.review-stars-options output { margin-left: 8px; font-size: 13px; }

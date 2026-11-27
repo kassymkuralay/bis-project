@@ -31,6 +31,8 @@ from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.dialects.sqlite import insert as sqlite_insert
 from starlette.concurrency import run_in_threadpool
 
+from app.promotions import promo_quote, checkout_amount
+from app.schemas import PromoQuoteInput, PromoClassCheckoutInput
 from app.auth import DbSession, read_token
 from app.postgres_models import (
     PgBranch,
@@ -1998,9 +2000,18 @@ def _new_demo_payment(member_id: int, amount: Decimal, method: str, booking_id: 
     )
 
 
+@router.post("/api/classes/{class_id}/promo-quote")
+def class_promo_quote(class_id: int, payload: PromoQuoteInput, db: DbSession, user: PgCurrentUser) -> dict:
+    _member_required(db, user)
+    gym_class = _load_class(db, class_id)
+    if gym_class is None:
+        raise HTTPException(status_code=404, detail="This class could not be found.")
+    return promo_quote(gym_class.price or Decimal("0"), payload.code)
+
+
 @router.post("/api/classes/{class_id}/checkout", response_model=PaymentOutCompat, status_code=201)
 def start_class_booking_checkout(
-    class_id: int, payload: DemoPaymentInput, db: DbSession, user: PgCurrentUser
+    class_id: int, payload: PromoClassCheckoutInput, db: DbSession, user: PgCurrentUser
 ) -> PaymentOutCompat:
     """Simulate a class payment and confirm its booking in one transaction."""
     _require_tables(db, "payments", "payment_methods")
@@ -2017,6 +2028,7 @@ def start_class_booking_checkout(
     class_day = _utc(gym_class.starts_at).date()
     if details is not None and _eligible_member_membership(db, member.id, class_day, details.branch_id):
         raise HTTPException(status_code=409, detail="This class is included in your membership. Book it without payment.")
+    discounted_amount = checkout_amount(gym_class.price, payload.promo_code, payload.promo_expected_total)
     method = _selected_payment_label(db, member.id, payload)
     _expire_stale_member_holds(db, member.id, class_id)
     # Any older provider checkout for this same member is no longer usable in
@@ -2044,7 +2056,7 @@ def start_class_booking_checkout(
             if previous_coverage is not None:
                 db.delete(previous_coverage)
         booking.status = "confirmed"
-    payment = _new_demo_payment(member.id, gym_class.price, method, booking.id)
+    payment = _new_demo_payment(member.id, discounted_amount, method, booking.id)
     db.add(payment)
     _record_booking_event(db, booking, "confirmed")
     _write_notification(db, user.id, "booking_confirmed", gym_class)

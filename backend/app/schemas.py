@@ -849,6 +849,15 @@ class DemoPaymentInput(DemoPaymentSelection):
         return self
 
 
+class PromoQuoteInput(BaseModel):
+    code: str = Field(min_length=1, max_length=32)
+
+
+class PromoClassCheckoutInput(DemoPaymentInput):
+    promo_code: str | None = Field(default=None, min_length=1, max_length=32)
+    promo_expected_total: Decimal | None = Field(default=None, gt=0, max_digits=10, decimal_places=2)
+
+
 class CheckoutOut(BaseModel):
     # Kept nullable for the existing checkout response shape. Demo checkout
     # never redirects to an external payment provider.
