@@ -558,6 +558,10 @@ class AttendanceCheckInOut(BaseModel):
     checked_in_at: datetime
 
 
+class AttendanceMarkInput(BaseModel):
+    status: Literal["attended", "not_checked_in"]
+
+
 class AttendanceParticipantOut(BaseModel):
     booking_id: int
     member_name: str
@@ -577,6 +581,7 @@ class TrainerClassSessionOut(BaseModel):
     available_seats: int
     attended_count: int
     can_view_check_in_code: bool
+    can_mark_attendance: bool
     participants: list[AttendanceParticipantOut]
 
 

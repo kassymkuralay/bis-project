@@ -21,6 +21,8 @@ export default function TrainerDashboardPage(props: {
   const [codeErrors, setCodeErrors] = useState<Record<number, string>>({});
   const [loadingCode, setLoadingCode] = useState<number | null>(null);
   const hasLoaded = useRef(false);
+  const [markingBooking, setMarkingBooking] = useState<number | null>(null);
+  const [markErrors, setMarkErrors] = useState<Record<number, string>>({});
 
   const load = useCallback(async () => {
     if (!hasLoaded.current) setLoading(true);
@@ -58,6 +60,22 @@ export default function TrainerDashboardPage(props: {
     }
   }
 
+  async function markAttendance(session: TrainerClassSession, bookingId: number, attended: boolean) {
+    setMarkingBooking(bookingId);
+    setMarkErrors((current) => ({ ...current, [session.class_id]: "" }));
+    try {
+      await api.markAttendance(props.token, session.class_id, bookingId, attended ? "attended" : "not_checked_in");
+      await load();
+    } catch (reason) {
+      setMarkErrors((current) => ({
+        ...current,
+        [session.class_id]: localizedAttendanceError(reason, props.t),
+      }));
+    } finally {
+      setMarkingBooking(null);
+    }
+  }
+
   const t = props.t;
   const sessions = [...(data?.upcoming_classes ?? []), ...(data?.past_classes ?? [])];
   return (
@@ -91,6 +109,9 @@ export default function TrainerDashboardPage(props: {
             codeErrors={codeErrors}
             loadingCode={loadingCode}
             onRevealCode={(session) => void revealCode(session)}
+            markingBooking={markingBooking}
+            markErrors={markErrors}
+            onMark={(session, bookingId, attended) => void markAttendance(session, bookingId, attended)}
           />
           <TrainerClassGroup
             title={t.trainerPastClasses}
@@ -102,6 +123,9 @@ export default function TrainerDashboardPage(props: {
             codeErrors={codeErrors}
             loadingCode={loadingCode}
             onRevealCode={(session) => void revealCode(session)}
+            markingBooking={markingBooking}
+            markErrors={markErrors}
+            onMark={(session, bookingId, attended) => void markAttendance(session, bookingId, attended)}
           />
         </div>
       )}
@@ -119,6 +143,9 @@ function TrainerClassGroup(props: {
   codeErrors: Record<number, string>;
   loadingCode: number | null;
   onRevealCode: (session: TrainerClassSession) => void;
+  markingBooking: number | null;
+  markErrors: Record<number, string>;
+  onMark: (session: TrainerClassSession, bookingId: number, attended: boolean) => void;
 }) {
   return <section className="trainer-session-group" aria-label={props.title}>
     <div className="dashboard-detail-heading"><div><h3>{props.title}</h3></div><span className="dashboard-mini-count">{String(props.sessions.length).padStart(2, "0")}</span></div>
@@ -138,6 +165,9 @@ function TrainerSessionCard(props: {
   codeErrors: Record<number, string>;
   loadingCode: number | null;
   onRevealCode: (session: TrainerClassSession) => void;
+  markingBooking: number | null;
+  markErrors: Record<number, string>;
+  onMark: (session: TrainerClassSession, bookingId: number, attended: boolean) => void;
 }) {
   const { session, language, t } = props;
   const start = new Date(session.starts_at);
@@ -165,8 +195,17 @@ function TrainerSessionCard(props: {
         {session.participants.map((participant) => <li key={participant.booking_id}>
           <span>{participant.member_name}</span>
           <span className={`attendance-status attendance-${participant.status}`}>{t[attendanceTranslationKey(participant.status)]}</span>
+          {session.can_mark_attendance && <button
+            className="outline-button"
+            type="button"
+            disabled={props.markingBooking !== null}
+            aria-label={`${participant.status === "attended" ? t.undoAttendance : t.markAttended}: ${participant.member_name}`}
+            onClick={() => props.onMark(session, participant.booking_id, participant.status !== "attended")}
+          >{participant.status === "attended" ? t.undoAttendance : t.markAttended}</button>}
         </li>)}
       </ul>}
+      {!session.can_mark_attendance && session.participants.length > 0 && <p className="dashboard-mini-empty">{t.markAttendanceLater}</p>}
+      {props.markErrors[session.class_id] && <div className="message message-error" role="alert">{props.markErrors[session.class_id]}</div>}
     </div>
   </article>;
 }

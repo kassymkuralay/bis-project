@@ -676,13 +676,35 @@ class PostgresSchemaApiTests(unittest.TestCase):
         with self.sessions() as db:
             self.assertIsNone(db.get(PgClassAttendance, past_row["participants"][0]["booking_id"]))
         self.assertEqual(self.call("GET", "/api/trainer/dashboard", "member")[0], 403)
-        staff_status, staff_dashboard = self.call("GET", "/api/trainer/dashboard", "staff")
-        self.assertEqual(staff_status, 200)
-        self.assertGreaterEqual(len(staff_dashboard["upcoming_classes"]), 2)
+        self.assertEqual(self.call("GET", "/api/trainer/dashboard", "staff")[0], 403)
         admin_status, admin_dashboard = self.call("GET", "/api/trainer/dashboard", "admin")
         self.assertEqual(admin_status, 200)
         self.assertGreaterEqual(len(admin_dashboard["upcoming_classes"]), 2)
         self.assertEqual(self.call("POST", f"/api/trainer/classes/{other_class_id}/check-in-code", "trainer")[0], 404)
+
+    def test_manual_attendance_is_limited_to_the_class_trainer_and_admin(self):
+        with self.sessions() as db:
+            now = datetime.now(timezone.utc)
+            started = PgClass(
+                title="Running Session", starts_at=now - timedelta(minutes=5),
+                ends_at=now + timedelta(minutes=40), capacity=5,
+                price=Decimal("3000.00"), trainer_id=self.trainer.id,
+            )
+            db.add(started)
+            db.flush()
+            booking = PgBooking(member_id=self.member.id, gym_class_id=started.id, status="confirmed")
+            future = PgBooking(member_id=self.member.id, gym_class_id=self.gym_class.id, status="confirmed")
+            db.add_all([PgClassDetails(class_id=started.id, branch_id=self.branch.id, class_type="Strength"), booking, future])
+            db.commit()
+            path = f"/api/trainer/classes/{started.id}/attendance/{booking.id}"
+            future_path = f"/api/trainer/classes/{self.gym_class.id}/attendance/{future.id}"
+        for role in ("member", "staff"):
+            self.assertEqual(self.call("PUT", path, role, {"status": "attended"})[0], 403)
+        for role in ("trainer", "admin"):
+            for status in ("attended", "not_checked_in"):
+                code, row = self.call("PUT", path, role, {"status": status})
+                self.assertEqual((code, row["status"]), (200, status))
+        self.assertEqual(self.call("PUT", future_path, "trainer", {"status": "attended"})[0], 409)
 
     def test_trainer_dashboard_query_count_does_not_grow_per_class(self):
         with self.sessions() as db:

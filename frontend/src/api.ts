@@ -1,6 +1,7 @@
 import type {
   AuthResult,
   AttendanceCheckInResult,
+  AttendanceParticipant,
   Branch,
   Booking,
   BookingHistoryItem,
@@ -216,6 +217,8 @@ export const api = {
   trainerDashboard: (token: string) => request<TrainerDashboard>("/api/trainer/dashboard", token),
   trainerCheckInCode: (token: string, classId: number) =>
     request<TrainerCheckInCode>("/api/trainer/classes/" + classId + "/check-in-code", token, json("POST")),
+  markAttendance: (token: string, classId: number, bookingId: number, status: "attended" | "not_checked_in") =>
+    request<AttendanceParticipant>("/api/trainer/classes/" + classId + "/attendance/" + bookingId, token, json("PUT", { status })),
   createClass: (token: string, draft: ClassDraft) =>
     request<GymClass>("/api/classes", token, json("POST", draft)),
   updateClass: (token: string, classId: number, draft: ClassDraft) =>

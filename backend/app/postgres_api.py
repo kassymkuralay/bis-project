@@ -72,6 +72,7 @@ from app.schemas import (
     AdminUserCreate,
     AttendanceCheckInInput,
     AttendanceCheckInOut,
+    AttendanceMarkInput,
     AttendanceParticipantOut,
     BookingRequest,
     BookingOut,
@@ -2338,7 +2339,7 @@ def _checkin_window(gym_class: PgClass, now: datetime) -> tuple[datetime, dateti
 
 def _trainer_owned_class(db: Session, class_id: int, user: PgUser, *, lock: bool = False) -> PgClass:
     role = _normal_role(user.role)
-    if role not in {"trainer", "staff", "admin"}:
+    if role not in {"trainer", "admin"}:
         raise HTTPException(status_code=403, detail="Your account cannot manage class attendance.")
     if role == "trainer" and user.trainer_id is None:
         raise HTTPException(status_code=403, detail="This Trainer account is not linked to a trainer record.")
@@ -2366,7 +2367,7 @@ def _attendance_state(attendance: PgClassAttendance | None, gym_class: PgClass, 
 @router.get("/api/trainer/dashboard", response_model=TrainerDashboardOut)
 def trainer_dashboard(
     db: DbSession,
-    user: Annotated[PgUser, Depends(require_pg_roles("trainer", "staff", "admin"))],
+    user: Annotated[PgUser, Depends(require_pg_roles("trainer", "admin"))],
 ) -> TrainerDashboardOut:
     _require_tables(db, "class_checkin_codes", "class_attendance", "class_details", "branches")
     now = datetime.now(timezone.utc)
@@ -2431,7 +2432,8 @@ def trainer_dashboard(
             booked_count=booked_count,
             available_seats=max(0, gym_class.capacity - capacity_in_use),
             attended_count=sum(row.status == "attended" for row in participant_rows),
-            can_view_check_in_code=in_window and role in {"trainer", "staff", "admin"},
+            can_view_check_in_code=in_window and role in {"trainer", "admin"},
+            can_mark_attendance=now >= start_at - timedelta(minutes=15),
             participants=participant_rows,
         )
         (upcoming if start_at >= now else past).append(session)
@@ -2443,7 +2445,7 @@ def trainer_dashboard(
 def trainer_checkin_code(
     class_id: int,
     db: DbSession,
-    user: Annotated[PgUser, Depends(require_pg_roles("trainer", "staff", "admin"))],
+    user: Annotated[PgUser, Depends(require_pg_roles("trainer", "admin"))],
 ) -> TrainerCheckInCodeOut:
     _require_tables(db, "class_checkin_codes")
     gym_class = _trainer_owned_class(db, class_id, user, lock=True)
@@ -2467,6 +2469,51 @@ def trainer_checkin_code(
         code=code_row.code,
         starts_at=starts_at,
         expires_at=expires_at,
+    )
+
+
+@router.put(
+    "/api/trainer/classes/{class_id}/attendance/{booking_id}",
+    response_model=AttendanceParticipantOut,
+)
+def mark_attendance(
+    class_id: int,
+    booking_id: int,
+    payload: AttendanceMarkInput,
+    db: DbSession,
+    user: Annotated[PgUser, Depends(require_pg_roles("trainer", "admin"))],
+) -> AttendanceParticipantOut:
+    """Let the class Trainer or an Admin set or clear one participant's attendance."""
+    _require_tables(db, "class_attendance")
+    # Same lock order as member check-in (booking, then class) to avoid deadlocks.
+    booking = db.scalar(select(PgBooking).where(PgBooking.id == booking_id).with_for_update())
+    gym_class = _trainer_owned_class(db, class_id, user, lock=True)
+    if booking is None or booking.gym_class_id != gym_class.id:
+        raise HTTPException(status_code=404, detail="This confirmed class booking could not be found.")
+    if not booking.is_active:
+        raise HTTPException(status_code=409, detail="Only a confirmed booking can be checked in.")
+    now = datetime.now(timezone.utc)
+    starts_at, _, _ = _checkin_window(gym_class, now)
+    if now < starts_at - timedelta(minutes=15):
+        raise HTTPException(status_code=409, detail="Attendance can be marked from 15 minutes before class start.")
+    attendance = db.get(PgClassAttendance, booking.id, with_for_update=True)
+    if attendance is None:
+        attendance = PgClassAttendance(booking_id=booking.id, status="not_checked_in", failed_attempts=0)
+        db.add(attendance)
+    if payload.status == "attended":
+        if attendance.status != "attended":
+            attendance.checked_in_at = now
+        attendance.locked_until = None
+    else:
+        attendance.checked_in_at = None
+    attendance.status = payload.status
+    attendance.updated_at = now
+    member_name = booking.member.full_name
+    state = _attendance_state(attendance, gym_class, now)
+    checked_in_at = _utc(attendance.checked_in_at)
+    db.commit()
+    return AttendanceParticipantOut(
+        booking_id=booking_id, member_name=member_name, status=state, checked_in_at=checked_in_at
     )
 
 
