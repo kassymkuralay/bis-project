@@ -9,6 +9,7 @@ from __future__ import annotations
 from collections import defaultdict
 from datetime import date as Date, datetime, timedelta, timezone
 from decimal import Decimal
+from itertools import islice
 
 from fastapi import APIRouter, Query
 from pydantic import BaseModel
@@ -28,7 +29,7 @@ from app.postgres_models import PgBooking, PgMembership, PgMembershipPlan, PgPay
 router = APIRouter(prefix="/api/admin", tags=["admin"])
 
 ZERO = Decimal("0")
-MAX_PAYMENTS = 10_000  # safety limit for one request
+PAYMENT_STATS_BATCH_SIZE = 500
 
 
 # ---------------------------------------------------------------- response shapes
@@ -142,10 +143,11 @@ def payment_stats(
     payments = db.scalars(
         select(PgPayment)
         .options(joinedload(PgPayment.booking).joinedload(PgBooking.gym_class))
-        .order_by(PgPayment.id.desc())
-        .limit(MAX_PAYMENTS)
-    ).unique().all()
-    class_titles, membership_names = _payment_related_titles(db, payments)
+        .order_by(PgPayment.id)
+        # Stream bounded batches so all-time totals include every payment
+        # without loading the entire payment history into memory.
+        .execution_options(yield_per=PAYMENT_STATS_BATCH_SIZE)
+    )
 
     revenue = refunded_amount = period_revenue = previous_revenue = ZERO
     paid_count = refunded_count = pending_count = failed_count = 0
@@ -157,57 +159,60 @@ def payment_stats(
     by_source: dict[str, list] = defaultdict(lambda: [ZERO, 0])
     by_item: dict[str, list] = defaultdict(lambda: [ZERO, 0])
 
-    for payment in payments:
-        status = _payment_status(payment.status or "")
-        amount = Decimal(payment.amount or 0)
-        if payment.currency:
-            currency = payment.currency
+    payment_rows = iter(payments)
+    while batch := list(islice(payment_rows, PAYMENT_STATS_BATCH_SIZE)):
+        class_titles, membership_names = _payment_related_titles(db, batch)
+        for payment in batch:
+            status = _payment_status(payment.status or "")
+            amount = Decimal(payment.amount or 0)
+            if payment.currency:
+                currency = payment.currency
 
-        if status == "refunded":
-            refunded_count += 1
-            refunded_amount += amount
-            continue
-        if status == "failed":
-            failed_count += 1
-            continue
-        if status != "paid":
-            pending_count += 1
-            continue
+            if status == "refunded":
+                refunded_count += 1
+                refunded_amount += amount
+                continue
+            if status == "failed":
+                failed_count += 1
+                continue
+            if status != "paid":
+                pending_count += 1
+                continue
 
-        paid_count += 1
-        revenue += amount
+            paid_count += 1
+            revenue += amount
 
-        when = _utc(payment.paid_at or payment.created_at)
-        if when is not None:
-            local_day = (when + offset).date()
-            if local_day in by_day:
-                by_day[local_day][0] += amount
-                by_day[local_day][1] += 1
-                period_revenue += amount
-            elif previous_start <= local_day < period_start:
-                previous_revenue += amount
+            when = _utc(payment.paid_at or payment.created_at)
+            if when is not None:
+                local_day = (when + offset).date()
+                if local_day in by_day:
+                    by_day[local_day][0] += amount
+                    by_day[local_day][1] += 1
+                    period_revenue += amount
+                elif previous_start <= local_day < period_start:
+                    previous_revenue += amount
 
-        method = (payment.method or "").strip() or "other"
-        by_method[method][0] += amount
-        by_method[method][1] += 1
+            method = (payment.method or "").strip() or "other"
+            by_method[method][0] += amount
+            by_method[method][1] += 1
 
-        membership_name = membership_names.get(payment.id)
-        class_title = (
-            payment.booking.gym_class.title
-            if payment.booking is not None and payment.booking.gym_class is not None
-            else class_titles.get(payment.id)
-        )
-        if membership_name:
-            source, item = "membership", membership_name
-        elif class_title:
-            source, item = "class", class_title
-        else:
-            source, item = "other", None
-        by_source[source][0] += amount
-        by_source[source][1] += 1
-        if item:
-            by_item[item][0] += amount
-            by_item[item][1] += 1
+            membership_name = membership_names.get(payment.id)
+            class_title = (
+                payment.booking.gym_class.title
+                if payment.booking is not None and payment.booking.gym_class is not None
+                else class_titles.get(payment.id)
+            )
+            if membership_name:
+                source, item = "membership", membership_name
+            elif class_title:
+                source, item = "class", class_title
+            else:
+                source, item = "other", None
+            by_source[source][0] += amount
+            by_source[source][1] += 1
+            if item:
+                by_item[item][0] += amount
+                by_item[item][1] += 1
 
     totals = PaymentStatsTotals(
         revenue=revenue,
