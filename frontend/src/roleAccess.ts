@@ -18,8 +18,9 @@ export function canAccessPageForRole(role: Role | null, page: AppPage): boolean 
   if (page === "memberships") return true;
   if (page === "guestPass") return role === "member" || role === "staff" || role === "admin";
   if (page === "manageClasses") return role === "staff" || role === "admin";
-  // Trainers use the same journal as their dashboard.
-  if (page === "attendance") return role === "admin";
+  // Staff and Admin may view attendance; mutation and code routes enforce
+  // stricter Trainer/Admin permissions on the backend.
+  if (page === "attendance") return role === "staff" || role === "admin";
   if (page === "users" || page === "adminBookings" || page === "adminPayments") return role === "admin";
   return false;
 }

@@ -2367,7 +2367,7 @@ def _attendance_state(attendance: PgClassAttendance | None, gym_class: PgClass, 
 @router.get("/api/trainer/dashboard", response_model=TrainerDashboardOut)
 def trainer_dashboard(
     db: DbSession,
-    user: Annotated[PgUser, Depends(require_pg_roles("trainer", "admin"))],
+    user: Annotated[PgUser, Depends(require_pg_roles("trainer", "staff", "admin"))],
 ) -> TrainerDashboardOut:
     _require_tables(db, "class_checkin_codes", "class_attendance", "class_details", "branches")
     now = datetime.now(timezone.utc)
@@ -2433,7 +2433,10 @@ def trainer_dashboard(
             available_seats=max(0, gym_class.capacity - capacity_in_use),
             attended_count=sum(row.status == "attended" for row in participant_rows),
             can_view_check_in_code=in_window and role in {"trainer", "admin"},
-            can_mark_attendance=now >= start_at - timedelta(minutes=15),
+            can_mark_attendance=(
+                now >= start_at - timedelta(minutes=15)
+                and role in {"trainer", "admin"}
+            ),
             participants=participant_rows,
         )
         (upcoming if start_at >= now else past).append(session)

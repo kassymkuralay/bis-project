@@ -351,6 +351,7 @@ function App() {
       return [
         ...base,
         { page: "manageClasses", label: t.classEditor, href: appPagePath.manageClasses, group: "management" },
+        { page: "attendance", label: t.staffAttendanceTitle, href: appPagePath.attendance, group: "management" },
         { page: "memberships", label: t.memberships, href: appPagePath.memberships, group: "management" },
         { ...supportItem, group: "management" },
         { ...notificationsItem, group: "activity" },
@@ -1595,7 +1596,7 @@ function App() {
           />
         )}
 
-        {page === "attendance" && isAdmin && token && (
+        {page === "attendance" && isManager && token && (
           <TrainerDashboardPage
             token={token}
             language={language}

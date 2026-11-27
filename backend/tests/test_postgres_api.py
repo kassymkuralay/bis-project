@@ -676,11 +676,21 @@ class PostgresSchemaApiTests(unittest.TestCase):
         with self.sessions() as db:
             self.assertIsNone(db.get(PgClassAttendance, past_row["participants"][0]["booking_id"]))
         self.assertEqual(self.call("GET", "/api/trainer/dashboard", "member")[0], 403)
-        self.assertEqual(self.call("GET", "/api/trainer/dashboard", "staff")[0], 403)
+        staff_status, staff_dashboard = self.call("GET", "/api/trainer/dashboard", "staff")
+        self.assertEqual(staff_status, 200)
+        staff_sessions = staff_dashboard["upcoming_classes"] + staff_dashboard["past_classes"]
+        staff_row = next(item for item in staff_sessions if item["class_id"] == self.ids["class"])
+        self.assertEqual(staff_row["participants"][0]["member_name"], "Test Member")
+        self.assertFalse(staff_row["can_view_check_in_code"])
+        self.assertFalse(staff_row["can_mark_attendance"])
         admin_status, admin_dashboard = self.call("GET", "/api/trainer/dashboard", "admin")
         self.assertEqual(admin_status, 200)
         self.assertGreaterEqual(len(admin_dashboard["upcoming_classes"]), 2)
         self.assertEqual(self.call("POST", f"/api/trainer/classes/{other_class_id}/check-in-code", "trainer")[0], 404)
+        self.assertEqual(
+            self.call("POST", f"/api/trainer/classes/{self.ids['class']}/check-in-code", "staff")[0],
+            403,
+        )
 
     def test_manual_attendance_is_limited_to_the_class_trainer_and_admin(self):
         with self.sessions() as db:
