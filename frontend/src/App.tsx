@@ -7,6 +7,7 @@ import {
   trainersForBranch,
 } from "./classTrainerFiltering";
 import type { TrainerBranchAssignments } from "./classTrainerFiltering";
+import { uniqueClassTypeLabels } from "./classTypeLabels";
 import AppLayout from "./AppLayout";
 import type { AppPage, NavigationItem } from "./AppLayout";
 import { canAccessPageForRole } from "./roleAccess";
@@ -461,8 +462,7 @@ function App() {
   }, [classDateFilter, classSortOrder, classTrainerFilter, classTypeFilter, classDifficultyFilter, classBranchFilter, classes, trainers, page]);
 
   const classTypes = useMemo(() =>
-    Array.from(new Set(classes.map((item) => item.class_type?.trim()).filter((value): value is string => Boolean(value))))
-      .sort((first, second) => first.localeCompare(second)),
+    uniqueClassTypeLabels(classes.map((item) => item.class_type)),
   [classes]);
 
   const classDifficulties = useMemo(() =>
