@@ -1,0 +1,26 @@
+/* Admin payment dashboard (Week 13, Gulnaz). Reuses .admin-kpis, .admin-occupancy,
+   .admin-bar and .admin-filter from admin-overview.css, so it matches the Overview page. */
+
+.payment-stats-heading { display: flex; justify-content: space-between; align-items: flex-end; gap: 16px; flex-wrap: wrap; }
+.payment-stats-controls { display: flex; align-items: center; gap: 10px; }
+.payment-stats-controls .admin-filter { margin-bottom: 0; }
+
+.payment-chart { border: 1px solid var(--line); background: var(--white); padding: 12px 14px 6px; margin-bottom: 8px; }
+.payment-chart svg { display: block; width: 100%; height: 180px; overflow: visible; }
+.payment-chart-axis { stroke: var(--line); stroke-width: 1; }
+.payment-chart-grid { stroke: var(--line); stroke-width: 1; stroke-dasharray: 3 4; }
+.payment-chart-label { font-size: 10px; fill: var(--muted); font-variant-numeric: tabular-nums; }
+.payment-chart-bar rect:last-of-type { fill: var(--dark); }
+.payment-chart-bar:hover rect:last-of-type,
+.payment-chart-bar:focus rect:last-of-type { fill: #6f8d1a; }
+.payment-chart-bar:focus { outline: none; }
+
+.payment-stats-table-toggle { font-size: 11px; margin: 0 0 20px; padding: 0; text-decoration: underline; background: none; border: 0; cursor: pointer; color: var(--muted); }
+
+.payment-stats-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 0 28px; margin-top: 8px; }
+.payment-breakdown-row { grid-template-columns: minmax(0, 1.2fr) minmax(0, 1.4fr) 96px; }
+
+@media (max-width: 760px) {
+  .payment-stats-grid { grid-template-columns: 1fr; }
+  .payment-stats .admin-kpis { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
