@@ -26,11 +26,11 @@ test("members get personal pages but not management pages", () => {
   }
 });
 
-test("Staff can manage classes and attendance but cannot open Member-only pages", () => {
-  for (const page of ["manageClasses", "attendance", "memberships", "guestPass", "branches", "trainers"]) {
+test("Staff can manage classes but cannot open Member-only pages", () => {
+  for (const page of ["manageClasses", "memberships", "guestPass", "branches", "trainers"]) {
     assert.equal(canAccessPageForRole("staff", page), true, page);
   }
-  for (const page of ["bookings", "payments", "reviews", "checkout", "users", "adminBookings", "adminPayments"]) {
+  for (const page of ["attendance", "bookings", "payments", "reviews", "checkout", "users", "adminBookings", "adminPayments"]) {
     assert.equal(canAccessPageForRole("staff", page), false, page);
   }
 });

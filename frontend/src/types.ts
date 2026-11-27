@@ -188,6 +188,7 @@ export interface TrainerClassSession {
   available_seats: number;
   attended_count: number;
   can_view_check_in_code: boolean;
+  can_mark_attendance: boolean;
   participants: AttendanceParticipant[];
 }
 
