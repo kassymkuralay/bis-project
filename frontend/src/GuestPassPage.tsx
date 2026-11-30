@@ -32,6 +32,7 @@ export default function GuestPassPage(props: { token: string; role: Role; langua
   useEffect(() => {
     if (manager) return;
     let active = true;
+    setLoading(true); setPasses([]); setIssuedCode(""); setError(""); setNotice("");
     api.guestPasses(props.token).then((items) => {
       if (active) setPasses(items);
     }).catch((reason) => {
@@ -92,7 +93,7 @@ export default function GuestPassPage(props: { token: string; role: Role; langua
     </form> : <>
       <article className="profile-page-card guest-pass-create-card">
         <div><strong>{props.t.guestPassCreateTitle}</strong><p>{props.t.guestPassSecurityNote}</p></div>
-        <button className="submit-button" type="button" onClick={() => void createPass()} disabled={busy}>{busy ? props.t.loading : props.t.guestPassCreate}<span aria-hidden="true">+</span></button>
+        <button className="submit-button" type="button" onClick={() => void createPass()} disabled={busy || loading}>{busy ? props.t.loading : props.t.guestPassCreate}<span aria-hidden="true">+</span></button>
       </article>
       {issuedCode && <div className="guest-pass-code" role="status"><span>{props.t.guestPassShowOnce}</span><code>{issuedCode}</code><button type="button" className="outline-button" onClick={() => void navigator.clipboard?.writeText(issuedCode)}>{props.t.copyCode}</button></div>}
       <section className="guest-pass-history" aria-labelledby="guest-pass-history-title">

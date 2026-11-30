@@ -1507,6 +1507,15 @@ class PostgresSchemaApiTests(unittest.TestCase):
             payment = db.scalar(select(PgPayment).where(PgPayment.id == paid["id"]))
             self.assertEqual(payment.amount, Decimal("2250.00"))
             self.assertEqual(db.get(PgBooking, payment.booking_id).status, "confirmed")
+        code, payments = self.call("GET", "/api/me/payments", "member")
+        self.assertEqual(code, 200)
+        self.assertEqual(Decimal(payments[0]["price"]), Decimal("2250.00"))
+        with self.sessions() as db:
+            # Updating the catalogue must not change an already-paid receipt.
+            db.get(PgClass, self.ids["class"]).price = Decimal("3000.00")
+            db.commit()
+        _, payments = self.call("GET", "/api/me/payments", "member")
+        self.assertEqual(Decimal(payments[0]["price"]), Decimal("2250.00"))
 
     def test_promo_rejects_unknown_changed_and_removed_codes_without_writes(self):
         path = f"/api/classes/{self.ids['class']}"
@@ -1889,6 +1898,27 @@ class PostgresSchemaApiTests(unittest.TestCase):
         self.assertTrue(all(item["membership_name"] == plan["plan_name"] for item in booking_events))
         with self.sessions() as db:
             self.assertEqual(db.query(PgPayment).filter_by(booking_id=booking["id"]).count(), 0)
+
+    def test_security_recovery_lock_expires_and_counts_new_failures(self):
+        from app.postgres_models import PgUserRecovery
+        self.assertEqual(self.call("PUT", "/api/auth/security-question", "member", {
+            "current_password": "memberPass123", "question_key": "first_school", "answer": "Central School",
+        })[0], 204)
+        payload = {"email": "member@example.test", "question_key": "first_school", "answer": "wrong answer"}
+        with patch("app.postgres_api._allow_recovery_request", return_value=True):
+            for _ in range(5):
+                self.assertEqual(self.call("POST", "/api/auth/password-recovery/security/verify", body=payload)[0], 400)
+            self.assertEqual(self.call("POST", "/api/auth/password-recovery/security/verify", body={**payload, "answer": "Central School"})[0], 400)
+            with self.sessions() as db:
+                db.get(PgUserRecovery, self.ids["member"]).locked_until = datetime.now(timezone.utc) - timedelta(seconds=1)
+                db.commit()
+            for _ in range(2):
+                self.assertEqual(self.call("POST", "/api/auth/password-recovery/security/verify", body=payload)[0], 400)
+            with self.sessions() as db:
+                recovery = db.get(PgUserRecovery, self.ids["member"])
+                self.assertEqual(recovery.failed_attempts, 2)
+                self.assertIsNone(recovery.locked_until)
+            self.assertEqual(self.call("POST", "/api/auth/password-recovery/security/verify", body={**payload, "answer": "Central School"})[0], 200)
 
     def test_security_question_recovery_is_hashed_single_use_and_revokes_sessions(self):
         self.assertEqual(self.call("PUT", "/api/auth/security-question", "member", {

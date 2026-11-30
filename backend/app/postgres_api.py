@@ -1595,11 +1595,15 @@ def verify_security_recovery(
     )
     recovery = db.get(PgUserRecovery, member.user_id, with_for_update=True) if member else None
     now = datetime.now(timezone.utc)
-    if recovery is None or (recovery.locked_until and recovery.locked_until > now):
+    locked_until = _utc(recovery.locked_until) if recovery else None
+    if recovery is None or (locked_until and locked_until > now):
         raise HTTPException(status_code=400, detail="Recovery details could not be verified.")
+    if locked_until is not None:
+        recovery.locked_until = None
+        recovery.failed_attempts = 0
     correct = recovery.question_key == payload.question_key and verify_password(payload.answer, recovery.answer_hash)
     if not correct:
-        recovery.failed_attempts = 0 if recovery.locked_until and recovery.locked_until <= now else recovery.failed_attempts + 1
+        recovery.failed_attempts += 1
         if recovery.failed_attempts >= 5:
             recovery.locked_until = now + timedelta(minutes=15)
             recovery.failed_attempts = 0
@@ -4122,7 +4126,11 @@ def my_payments(db: DbSession, user: PgCurrentUser) -> list[MyBookingPaymentComp
                 gym_class_id=booking.gym_class_id,
                 class_title=booking.gym_class.title,
                 starts_at=_utc(booking.gym_class.starts_at) or booking.gym_class.starts_at,
-                price=Decimal("0") if covered_by_membership else price,
+                # Paid/refunded receipts retain the actual transaction amount,
+                # including a promo discount, even if the catalogue price changes.
+                price=Decimal("0") if covered_by_membership else (
+                    payment.amount if payment and status_value in {"paid", "refunded"} else price
+                ),
                 payment_status=status_value,
                 paid_at=_utc(payment.paid_at) if payment else None,
                 booking_type="membership" if covered_by_membership else "free" if price <= 0 else "single_session",

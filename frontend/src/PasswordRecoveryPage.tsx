@@ -5,6 +5,13 @@ import type { Language } from "./types";
 import type { messages } from "./i18n";
 
 type T = typeof messages.en;
+function recoveryError(reason: unknown, t: T): string {
+  if (!(reason instanceof ApiError)) return t.networkError;
+  if (reason.message === "Use at least one letter and one number in your password.") return t.validationPassword;
+  if (reason.message === "Recovery details could not be verified." || reason.message === "This recovery link is invalid or expired.") return t.recoveryInvalid;
+  return t.errorGeneric;
+}
+
 const questions = ["first_school", "childhood_city", "favorite_teacher"] as const;
 
 export default function PasswordRecoveryPage(props: { language: Language; t: T; onComplete: () => void }) {
@@ -28,14 +35,14 @@ export default function PasswordRecoveryPage(props: { language: Language; t: T; 
   };
   async function requestEmail(event: FormEvent<HTMLFormElement>) {
     event.preventDefault(); setBusy(true); setError(""); setNotice("");
-    try { const result = await api.requestPasswordReset(email); setNotice(result.message || props.t.recoveryGeneric); }
-    catch (reason) { setError(reason instanceof ApiError ? reason.message : props.t.networkError); }
+    try { await api.requestPasswordReset(email); setNotice(props.t.recoveryGeneric); }
+    catch (reason) { setError(recoveryError(reason, props.t)); }
     finally { setBusy(false); }
   }
   async function verifyAnswer(event: FormEvent<HTMLFormElement>) {
     event.preventDefault(); setBusy(true); setError(""); setNotice("");
     try { const result = await api.verifySecurityRecovery(email, question, answer); setResetToken(result.reset_token); setAnswer(""); setNotice(props.t.recoveryVerified); }
-    catch (reason) { setError(reason instanceof ApiError ? reason.message : props.t.recoveryInvalid); }
+    catch (reason) { setError(recoveryError(reason, props.t)); }
     finally { setBusy(false); }
   }
   async function reset(event: FormEvent<HTMLFormElement>) {
@@ -43,7 +50,7 @@ export default function PasswordRecoveryPage(props: { language: Language; t: T; 
     if (newPassword !== confirmPassword) { setError(props.t.passwordMismatch); return; }
     setBusy(true);
     try { await api.resetPassword(resetToken, newPassword); setNotice(props.t.passwordResetSuccess); setNewPassword(""); setConfirmPassword(""); setTimeout(props.onComplete, 1200); }
-    catch (reason) { setError(reason instanceof ApiError ? reason.message : props.t.recoveryInvalid); }
+    catch (reason) { setError(recoveryError(reason, props.t)); }
     finally { setBusy(false); }
   }
   return <section className="recovery-page" aria-labelledby="recovery-title"><div className="page-section-heading"><div><div className="section-kicker">{props.t.securityTitle}</div><h2 id="recovery-title">{resetToken ? props.t.recoveryReset : props.t.recoveryEmailTitle}<span className="heading-period">.</span></h2><p>{props.t.recoveryIntro}</p></div></div>
