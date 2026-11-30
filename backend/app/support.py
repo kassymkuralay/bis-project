@@ -1,4 +1,4 @@
-"""AI support chat (owner: Nazym, Week 13).
+"""AI support chat (owner: Nazym, Week 13; personal recommendations Week 14).
 
 A logged-in user asks a question; the backend sends it to Google Gemini
 together with a short context (the class schedule and the user's own
@@ -15,6 +15,8 @@ Safety:
 - The assistant only answers; it never books, cancels or pays by itself.
 - Without a key (or if Gemini fails) the chat still answers common questions
   from a built-in FAQ, so the website never breaks.
+- Recommendations are computed by code (app/recommendations.py); the AI only
+  explains them, so it cannot recommend a class that does not exist.
 """
 
 import json
@@ -29,6 +31,8 @@ from typing import Any, Callable, Literal
 
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, Field
+
+from app.recommendations import explain, recommend_classes
 
 logger = logging.getLogger("uvicorn.error")
 
@@ -65,6 +69,8 @@ class ClassContext(BaseModel):
 class SupportContext(BaseModel):
     classes: list[ClassContext] = Field(default_factory=list, max_length=40)
     my_bookings: list[ClassContext] = Field(default_factory=list, max_length=20)
+    # Past (already finished) bookings: used only to learn what the user likes.
+    booking_history: list[ClassContext] = Field(default_factory=list, max_length=30)
 
 
 class SupportRequest(BaseModel):
@@ -111,6 +117,11 @@ def to_almaty(value: str) -> str:
     return moment.astimezone(ALMATY).strftime("%a %d %b %Y, %H:%M")
 
 
+def personal_recommendations(payload: SupportRequest):
+    context = payload.context
+    return recommend_classes(context.classes, context.my_bookings, context.booking_history)
+
+
 def build_system_prompt(payload: SupportRequest, user_name: str, role: str) -> str:
     def describe(item: ClassContext) -> str:
         parts = [item.title, f"starts {to_almaty(item.starts_at)}"]
@@ -130,11 +141,14 @@ def build_system_prompt(payload: SupportRequest, user_name: str, role: str) -> s
 
     classes = "\n".join(describe(c) for c in payload.context.classes) or "- (no classes listed)"
     bookings = "\n".join(describe(c) for c in payload.context.my_bookings) or "- (no active bookings)"
+    recommendations = "\n".join(
+        f"{describe(rec.gym_class)} (why: {explain(rec, 'en')})" for rec in personal_recommendations(payload)
+    ) or "- (nothing to recommend right now)"
     now = datetime.now(ALMATY)
     today = now.strftime("%A %d %B %Y, %H:%M")
     tomorrow = (now + timedelta(days=1)).strftime("%A %d %B %Y")
     return f"""You are the friendly support assistant of "Form & Field", a gym booking website in Almaty.
-Reply in the language the user writes in (Kazakh, Russian or English); if unclear, use {LANGUAGE_NAMES[payload.language]}. Never ask the user to switch language. Keep answers short: at most 5 sentences or a short list.
+Reply in the language of the user's LAST message (Kazakh, Russian or English): an English question gets an English answer, a Russian question a Russian answer, a Kazakh question a Kazakh answer; if unclear, use {LANGUAGE_NAMES[payload.language]}. Never ask the user to switch language. Keep answers short: at most 5 sentences or a short list.
 The user is {user_name} (role: {role}). Right now in Almaty it is {today}; tomorrow is {tomorrow}. All times below are already Almaty time.
 
 Use ONLY the facts below. If the answer is not in them, say you do not know and suggest the right page
@@ -150,7 +164,12 @@ Upcoming classes:
 {classes}
 
 The user's active bookings:
-{bookings}"""
+{bookings}
+
+Personal recommendations, already chosen by the system from the user's booking history.
+When the user asks what to attend or for advice, recommend ONLY these, in this order, and say why
+(translate the "why" into the user's language). Do not recommend any other class.
+{recommendations}"""
 
 
 # ------------------------------------------------------------------ Gemini call
@@ -203,7 +222,9 @@ def call_gemini(system_prompt: str, history: list[ChatTurn], message: str) -> st
         raise RuntimeError("GEMINI_API_KEY is not set")
     # GEMINI_MODEL may list several models separated by commas: the first is the main one,
     # the others are backups used when Google says the main one is busy or unavailable.
-    models = [m.strip() for m in os.getenv("GEMINI_MODEL", DEFAULT_GEMINI_MODELS).split(",") if m.strip()]
+    # An empty GEMINI_MODEL (e.g. a blank field in Render) means "use the default list".
+    configured = os.getenv("GEMINI_MODEL", "").strip() or DEFAULT_GEMINI_MODELS
+    models = [m.strip() for m in configured.split(",") if m.strip()]
     contents = [
         {"role": "model" if turn.role == "assistant" else "user", "parts": [{"text": turn.text}]}
         for turn in history
@@ -276,8 +297,33 @@ FAQ_DEFAULT = {
 }
 
 
-def faq_answer(message: str, language: str) -> str:
+RECOMMEND_KEYWORDS = ("recommend", "suggest", "advice", "рекоменд", "посовет", "совет", "выбрать", "ұсын", "кеңес", "таңда")
+RECOMMEND_TEXT = {
+    "en": ("Classes picked for you:", "I have nothing to recommend right now: check the Classes page for new sessions."),
+    "ru": ("Подходящие для вас занятия:", "Сейчас нечего порекомендовать: загляните на страницу «Занятия»."),
+    "kk": ("Сізге лайық сабақтар:", "Қазір ұсынатын сабақ жоқ: жаңа сабақтарды «Сабақтар» бетінен қараңыз."),
+}
+
+
+def faq_recommendation(payload: SupportRequest) -> str:
+    """Recommendations work even without Gemini: the list is computed by code anyway."""
+    heading, empty = RECOMMEND_TEXT[payload.language]
+    recs = personal_recommendations(payload)
+    if not recs:
+        return empty
+    lines = [
+        f"• {rec.gym_class.title} — {to_almaty(rec.gym_class.starts_at)}"
+        + (f", {rec.gym_class.trainer}" if rec.gym_class.trainer else "")
+        + f" ({explain(rec, payload.language)})"
+        for rec in recs
+    ]
+    return "\n".join([heading, *lines])
+
+
+def faq_answer(message: str, language: str, payload: SupportRequest | None = None) -> str:
     text = message.casefold()
+    if payload is not None and any(keyword in text for keyword in RECOMMEND_KEYWORDS):
+        return faq_recommendation(payload)
     for keywords, answers in FAQ:
         if any(keyword in text for keyword in keywords):
             return answers[language]
@@ -302,6 +348,6 @@ def build_support_router(current_user_dependency: Callable[..., Any]) -> APIRout
         except RuntimeError as exc:
             # Log the reason (never the key) so the developer can see why the FAQ was used.
             logger.warning("AI support fell back to FAQ: %s", exc)
-            return SupportReply(reply=faq_answer(payload.message, payload.language), source="faq")
+            return SupportReply(reply=faq_answer(payload.message, payload.language, payload), source="faq")
 
     return router

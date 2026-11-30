@@ -1626,7 +1626,7 @@ function App() {
 
         <NotificationToast token={user ? token : ""} userId={user?.id ?? 0} language={language} page={page} unread={unreadNotifications} onOpen={() => navigateToPage("notifications")} />
 
-        {user && token && <SupportChat token={token} language={language} classes={classes} bookings={bookings} />}
+        {user && token && <SupportChat token={token} userId={user.id} language={language} classes={classes} bookings={bookings} />}
 
         {page === "notifications" && user && token && (
           <NotificationsPanel token={token} language={language} onChange={refreshUnreadNotifications} />
