@@ -1,6 +1,0 @@
-/* Decorative effects only. Reduced-motion users are covered by the rule in styles.css. */
-@media (hover: hover) {
-  .class-card, .trainer-directory-card, .expansion-card { transition: transform .2s ease, box-shadow .2s ease, background-color .2s ease; }
-  .class-card:hover, .trainer-directory-card:hover, .expansion-card:hover { transform: translateY(-3px); box-shadow: 0 10px 24px rgb(25 32 25 / 9%); }
-  .class-card:hover { background-color: var(--white); }
-}
