@@ -12,6 +12,7 @@ function reviewError(reason: unknown, t: Translations): string {
   if (reason.message === "This feature is unavailable until its approved additive database migration is applied.") return t.featureMigrationRequired;
   if (reason.message === "A class can be reviewed after it has finished.") return t.reviewAfterClass;
   if (reason.message === "Only a confirmed booking can be reviewed.") return t.reviewConfirmedOnly;
+  if (reason.message === "Only members who attended this class can leave a review.") return t.reviewAttendedOnly;
   return t.errorGeneric;
 }
 
