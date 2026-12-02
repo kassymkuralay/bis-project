@@ -2,7 +2,7 @@
 // Owner: Nazym (Admin area, Week 11). Data comes from GET /api/admin/overview
 // and GET /api/admin/bookings, which are admin-only on the backend.
 import { useCallback, useEffect, useRef, useState } from "react";
-import { api } from "./api";
+import { api, clearReadCache } from "./api";
 import type { AdminBookingRecord, AdminOverviewData, Language } from "./types";
 import { formatLocalizedDate } from "./dateFormat";
 import "./admin-overview.css";
@@ -89,7 +89,7 @@ export default function AdminOverview(props: {
           <div className="section-kicker"><span>00</span> / {t.admin}</div>
           <h2>{props.view === "dashboard" ? t.title : t.allBookings}<span className="heading-period">.</span></h2>
         </div>
-        <button type="button" className="admin-refresh" onClick={() => void load()}>{t.refresh} ↻</button>
+        <button type="button" className="admin-refresh" onClick={() => { clearReadCache(); void load(); }}>{t.refresh} ↻</button>
       </div>
 
       {error && <div className="admin-error" role="alert">{error}</div>}

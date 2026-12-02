@@ -1,6 +1,7 @@
 import type {
   AuthResult,
   AttendanceCheckInResult,
+  AttendanceParticipant,
   Branch,
   Booking,
   BookingHistoryItem,
@@ -36,6 +37,8 @@ import type {
   User,
 } from "./types";
 
+export type PromoQuote = { code: string; original: string; discount: string; total: string };
+
 const API_ROOT = (import.meta.env.VITE_API_URL?.trim().replace(/\/+$/, "")) ||
   (import.meta.env.DEV ? "http://localhost:8000" : "");
 // Render Free services can take a while to wake from sleep. Keep every request
@@ -43,6 +46,16 @@ const API_ROOT = (import.meta.env.VITE_API_URL?.trim().replace(/\/+$/, "")) ||
 const REQUEST_TIMEOUT_MS = 30_000;
 const GET_RETRY_DELAY_MS = 750;
 const inFlightGetRequests = new Map<string, Promise<unknown>>();
+// Week 14: short-lived cache for reads so switching between admin tabs does not
+// wait for the slow free server again. Any change (POST/PUT/PATCH/DELETE)
+// clears it, so the next read is always fresh after the user edits something.
+const READ_CACHE_TTL_MS = 60_000;
+const readCache = new Map<string, { savedAt: number; data: unknown }>();
+const UNCACHED_READ_PATHS = ["/api/notifications"];
+
+export function clearReadCache(): void {
+  readCache.clear();
+}
 
 class ApiError extends Error {
   constructor(message: string, readonly status?: number) {
@@ -98,16 +111,29 @@ async function performRequest<T>(
 
 function request<T>(path: string, token?: string, init: RequestInit = {}): Promise<T> {
   const method = (init.method ?? "GET").toUpperCase();
-  if (method !== "GET") return performRequest<T>(path, token, init);
+  if (method !== "GET") {
+    clearReadCache();
+    return performRequest<T>(path, token, init).finally(clearReadCache);
+  }
 
   // React StrictMode and adjacent pages can request the same read at once.
   // Share only the in-flight request; mutations always cause a fresh read.
   const key = `${token ?? "public"}:${path}`;
+  const cacheable = !UNCACHED_READ_PATHS.some((prefix) => path.startsWith(prefix));
+  const cached = cacheable ? readCache.get(key) : undefined;
+  if (cached && Date.now() - cached.savedAt < READ_CACHE_TTL_MS) {
+    return Promise.resolve(cached.data as T);
+  }
   const existing = inFlightGetRequests.get(key);
   if (existing) return existing as Promise<T>;
 
   const pending = performReadWithRetry<T>(path, token, init);
   inFlightGetRequests.set(key, pending);
+  if (cacheable) {
+    void pending.then((data) => {
+      readCache.set(key, { savedAt: Date.now(), data });
+    }).catch(() => undefined);
+  }
   void pending.finally(() => {
     if (inFlightGetRequests.get(key) === pending) inFlightGetRequests.delete(key);
   }).catch(() => undefined);
@@ -214,6 +240,8 @@ export const api = {
   trainerDashboard: (token: string) => request<TrainerDashboard>("/api/trainer/dashboard", token),
   trainerCheckInCode: (token: string, classId: number) =>
     request<TrainerCheckInCode>("/api/trainer/classes/" + classId + "/check-in-code", token, json("POST")),
+  markAttendance: (token: string, classId: number, bookingId: number, status: "attended" | "not_checked_in") =>
+    request<AttendanceParticipant>("/api/trainer/classes/" + classId + "/attendance/" + bookingId, token, json("PUT", { status })),
   createClass: (token: string, draft: ClassDraft) =>
     request<GymClass>("/api/classes", token, json("POST", draft)),
   updateClass: (token: string, classId: number, draft: ClassDraft) =>
@@ -264,8 +292,13 @@ export const api = {
     ),
   demoPayBooking: (token: string, bookingId: number, choice: PaymentChoice) =>
     request<PaymentRecord>("/api/payments/checkout", token, json("POST", { booking_id: bookingId, ...(typeof choice === "number" ? { payment_method_id: choice } : { payment_method: choice }) })),
-  demoPayClass: (token: string, classId: number, choice: PaymentChoice) =>
-    request<PaymentRecord>("/api/classes/" + classId + "/checkout", token, json("POST", typeof choice === "number" ? { payment_method_id: choice } : { payment_method: choice })),
+  promoQuote: (token: string, classId: number, code: string) =>
+    request<PromoQuote>("/api/classes/" + classId + "/promo-quote", token, json("POST", { code })),
+  demoPayClass: (token: string, classId: number, choice: PaymentChoice, promo?: PromoQuote) =>
+    request<PaymentRecord>("/api/classes/" + classId + "/checkout", token, json("POST", {
+      ...(typeof choice === "number" ? { payment_method_id: choice } : { payment_method: choice }),
+      ...(promo ? { promo_code: promo.code, promo_expected_total: promo.total } : {}),
+    })),
   cancelCheckout: (token: string, paymentId: number) =>
     request<void>("/api/payments/" + paymentId + "/cancel", token, json("POST")),
   paymentMethods: (token: string) => request<SavedPaymentMethod[]>("/api/me/payment-methods", token),

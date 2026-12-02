@@ -1108,3 +1108,6 @@ button:focus-visible, input:focus-visible, textarea:focus-visible, select:focus-
   .member-checkin-form { flex-basis: 100%; }
   .person-trainer-link { width: 100%; }
 }
+
+/* Week 14 admin design: keep the trainer picker readable in the add-person form. */
+.person-create-grid .person-trainer-field { grid-column: 1 / -1; }

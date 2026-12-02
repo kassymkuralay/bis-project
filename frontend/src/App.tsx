@@ -1,5 +1,6 @@
 import { lazy, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { FormEvent, MouseEvent } from "react";
+import type { PromoQuote } from "./api";
 import { api, ApiError } from "./api";
 import {
   selectionAfterBranchChange,
@@ -7,6 +8,7 @@ import {
   trainersForBranch,
 } from "./classTrainerFiltering";
 import type { TrainerBranchAssignments } from "./classTrainerFiltering";
+import { uniqueClassTypeLabels } from "./classTypeLabels";
 import AppLayout from "./AppLayout";
 import type { AppPage, NavigationItem } from "./AppLayout";
 import { canAccessPageForRole } from "./roleAccess";
@@ -260,6 +262,12 @@ function App() {
   const [classesLoadError, setClassesLoadError] = useState("");
   const [authError, setAuthError] = useState("");
   const [notice, setNotice] = useState("");
+  // Week 14: success messages (e.g. "Welcome back") hide by themselves.
+  useEffect(() => {
+    if (!notice) return;
+    const timer = window.setTimeout(() => setNotice(""), 5000);
+    return () => window.clearTimeout(timer);
+  }, [notice]);
   const [dashboardError, setDashboardError] = useState("");
   const [dashboardNotice, setDashboardNotice] = useState("");
   const [paymentNotice, setPaymentNotice] = useState("");
@@ -294,6 +302,20 @@ function App() {
   checkoutMissingRef.current = t.checkoutClassMissing;
   const isManager = user?.role === "staff" || user?.role === "admin";
   const isAdmin = user?.role === "admin";
+  // Week 14: download the admin page code in the background right after an
+  // admin signs in, so opening each tab does not wait for its first download.
+  useEffect(() => {
+    if (!isAdmin) return;
+    const timer = window.setTimeout(() => {
+      void Promise.all([
+        import("./AdminOverview"), import("./AdminPayments"), import("./PaymentStatsDashboard"),
+        import("./ClassesPage"), import("./TrainersPage"), import("./BranchesPage"),
+        import("./MembershipsPage"), import("./FeedbackPage"), import("./ReviewsPage"),
+        import("./GuestPassPage"),
+      ]).catch(() => undefined);
+    }, 1500);
+    return () => window.clearTimeout(timer);
+  }, [isAdmin]);
   const classDraftTrainerId = useMemo(() => {
     if (classDraft.trainer_id !== null) return classDraft.trainer_id;
     const normalizedName = classDraft.trainer.trim().replace(/\s+/g, " ").toLocaleLowerCase();
@@ -462,8 +484,7 @@ function App() {
   }, [classDateFilter, classSortOrder, classTrainerFilter, classTypeFilter, classDifficultyFilter, classBranchFilter, classes, trainers, page]);
 
   const classTypes = useMemo(() =>
-    Array.from(new Set(classes.map((item) => item.class_type?.trim()).filter((value): value is string => Boolean(value))))
-      .sort((first, second) => first.localeCompare(second)),
+    uniqueClassTypeLabels(classes.map((item) => item.class_type)),
   [classes]);
 
   const classDifficulties = useMemo(() =>
@@ -529,13 +550,13 @@ function App() {
     window.scrollTo({ top: 0, behavior: "smooth" });
   }
 
-  async function startClassCheckout(choice: PaymentChoice): Promise<boolean> {
+  async function startClassCheckout(choice: PaymentChoice, promo?: PromoQuote): Promise<boolean> {
     if (!token || !checkoutClass) return false;
     setBusy(true);
     setCheckoutError("");
     setCheckoutNotice("");
     try {
-      await api.demoPayClass(token, checkoutClass.id, choice);
+      await api.demoPayClass(token, checkoutClass.id, choice, promo);
       setCheckoutNotice(t.demoPaymentSuccess);
       await refresh();
       try { setCheckoutClass(await api.classDetails(checkoutClass.id)); }
@@ -2029,7 +2050,7 @@ function App() {
                 <label>{t.fullName}<input required minLength={2} maxLength={100} value={personDraft.name} onChange={(event) => setPersonDraft({ ...personDraft, name: event.target.value })} /></label>
                 <label>{t.email}<input required type="email" maxLength={150} value={personDraft.email} onChange={(event) => setPersonDraft({ ...personDraft, email: event.target.value })} /></label>
                 <label>{t.tempPassword}<input required type="password" minLength={10} maxLength={128} value={personDraft.password} onChange={(event) => setPersonDraft({ ...personDraft, password: event.target.value })} /></label>
-                <label>{t.roleAdmin}
+                <label>{t.roleField}
                   <select value={personDraft.role} onChange={(event) => setPersonDraft({ ...personDraft, role: event.target.value as Role, trainer_id: null })}>
                     <option value="member">{t.roleMember}</option>
                     <option value="trainer">{t.roleTrainer}</option>
@@ -2037,7 +2058,7 @@ function App() {
                     <option value="admin">{t.roleAdmin}</option>
                   </select>
                 </label>
-                {personDraft.role === "trainer" && <label>{t.selectTrainerAccount}
+                {personDraft.role === "trainer" && <label className="person-trainer-field">{t.selectTrainerAccount}
                   <select required value={personDraft.trainer_id ?? ""} onChange={(event) => {
                     const selectedId = event.target.value ? Number(event.target.value) : null;
                     const selectedTrainer = trainers.find((item) => item.id === selectedId);
@@ -2141,6 +2162,9 @@ const apiErrorTranslations: Record<string, TranslationKey> = {
   "Only an active booking can be paid.": "errorOnlyActiveBooking",
   "This class does not require individual payment.": "errorPaymentNotNeeded",
   "This class is free. No payment is needed.": "errorPaymentNotNeeded",
+  "This promo code is invalid or unavailable.": "errorPromoInvalid",
+  "Promo codes are temporarily unavailable.": "errorPromoUnavailable",
+  "Apply the promo code again before paying.": "errorPromoReapply",
   "Cancel the old pending checkout before starting a demo payment.": "errorPendingPaymentCancel",
   "You already have a pending or active membership for this access scope.": "errorMembershipAlreadyActive",
   "You already have a pending or active membership.": "errorMembershipAlreadyActive",

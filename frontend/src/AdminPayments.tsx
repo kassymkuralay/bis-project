@@ -1,7 +1,7 @@
 // Admin list of all payments (Week 11, Gulnaz). Shown on the home page for admins only;
 // the backend also checks the admin role (GET /api/admin/payments).
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { api } from "./api";
+import { api, clearReadCache } from "./api";
 import type { Language, PaymentRecord } from "./types";
 import { messages } from "./i18n";
 import { formatLocalizedDate } from "./dateFormat";
@@ -71,7 +71,7 @@ export default function AdminPayments(props: { token: string; language: Language
           <div className="section-kicker"><span>₸</span> / {t.kicker}</div>
           <h2>{t.title}<span className="heading-period">.</span></h2>
         </div>
-        <button className="outline-button" type="button" onClick={() => void load()} disabled={loading}>
+        <button className="outline-button" type="button" onClick={() => { clearReadCache(); void load(); }} disabled={loading}>
           {t.refresh}
         </button>
       </div>
