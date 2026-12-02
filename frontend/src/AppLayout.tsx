@@ -2,6 +2,7 @@ import { Suspense, useEffect, useState } from "react";
 import type { MouseEvent, ReactNode } from "react";
 import type { Language, User } from "./types";
 import { messages } from "./i18n";
+import BackToTopButton from "./BackToTopButton";
 
 export type AppPage =
   | "dashboard"
@@ -210,6 +211,7 @@ export default function AppLayout(props: AppLayoutProps) {
           <span>{props.t.footer}</span>
           <span>{props.t.footerLocation}</span>
         </footer>
+        <BackToTopButton language={props.language} />
       </div>
     </div>
   );
