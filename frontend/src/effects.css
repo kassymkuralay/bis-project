@@ -4,3 +4,7 @@
   .class-card:hover, .trainer-directory-card:hover, .expansion-card:hover { transform: translateY(-3px); box-shadow: 0 10px 24px rgb(25 32 25 / 9%); }
   .class-card:hover { background-color: var(--white); }
 }
+
+/* Opacity only, so fixed dialogs inside a page keep their position. */
+.workspace-content > * { animation: page-fade-in .35s ease backwards; }
+@keyframes page-fade-in { from { opacity: 0; } to { opacity: 1; } }
