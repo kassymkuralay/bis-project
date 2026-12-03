@@ -16,9 +16,13 @@ async function loadHelpers() {
   return import(`data:text/javascript;base64,${Buffer.from(compiled).toString("base64")}`);
 }
 
-test("Trainer navigation stays limited to dashboard, notifications and support", async () => {
-  const { trainerNavigationPages } = await loadHelpers();
-  assert.deepEqual(trainerNavigationPages, ["dashboard", "notifications", "support"]);
+test("Trainer navigation stays limited to the dashboard and notifications", async () => {
+  const { trainerNavigationPages, canManageAttendanceForRole } = await loadHelpers();
+  assert.deepEqual(trainerNavigationPages, ["dashboard", "notifications"]);
+  assert.equal(canManageAttendanceForRole("trainer"), true);
+  assert.equal(canManageAttendanceForRole("admin"), true);
+  assert.equal(canManageAttendanceForRole("staff"), false);
+  assert.equal(canManageAttendanceForRole("member"), false);
 });
 
 test("Trainer dashboard summary reflects real booking, seat and attendance counts", async () => {

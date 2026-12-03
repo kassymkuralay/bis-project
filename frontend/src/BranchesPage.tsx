@@ -1,15 +1,23 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { FormEvent } from "react";
 import { api, ApiError } from "./api";
-import type { Branch, Language } from "./types";
+import type { Branch, GymClass, Language } from "./types";
 import type { messages } from "./i18n";
-import { formatLocalizedDate } from "./dateFormat";
+import ActionIcon from "./ActionIcon";
 
 type T = typeof messages.en;
 type BranchDraft = Omit<Branch, "id" | "created_at">;
 const empty: BranchDraft = { branch_name: "", description: "", address: "", city: "", phone: "", opening_hours: "", facilities: [], is_active: true };
 
-export default function BranchesPage(props: { token: string; manager: boolean; language: Language; t: T }) {
+export default function BranchesPage(props: {
+  token: string;
+  manager: boolean;
+  language: Language;
+  t: T;
+  classes: GymClass[];
+  classesLoading: boolean;
+  onViewClasses: (branchId: number) => void;
+}) {
   const translationsRef = useRef(props.t);
   translationsRef.current = props.t;
   const [items, setItems] = useState<Branch[]>([]);
@@ -23,6 +31,8 @@ export default function BranchesPage(props: { token: string; manager: boolean; l
   const [notice, setNotice] = useState("");
   const load = useCallback(async () => {
     setLoading(true);
+    setError("");
+    setLoadFailed(false);
     try {
       setItems(props.manager ? await api.managedBranches(props.token) : await api.branches());
       setError("");
@@ -53,7 +63,7 @@ export default function BranchesPage(props: { token: string; manager: boolean; l
   }
 
   return <section className="expansion-page" aria-labelledby="branches-title">
-    <div className="page-section-heading"><div><div className="section-kicker"><span>07</span> / {props.t.branches}</div><h2 id="branches-title">{props.t.branches}<span className="heading-period">.</span></h2><p>{props.t.branchesIntro}</p></div>
+    <div className="page-section-heading"><div><div className="section-kicker">{props.t.branches}</div><h2 id="branches-title">{props.t.branches}<span className="heading-period">.</span></h2><p>{props.t.branchesIntro}</p></div>
       {props.manager && !formOpen && <button className="outline-button" type="button" onClick={() => edit()}>+ {props.t.addBranch}</button>}
     </div>
     {error && <div className="message message-error" role="alert">{error}{loadFailed && <button type="button" className="text-button" onClick={() => void load()}>{props.t.retry}</button>}</div>}
@@ -74,7 +84,7 @@ export default function BranchesPage(props: { token: string; manager: boolean; l
     </form>}
     {loading ? <div className="dashboard-empty" role="status">{props.t.loading}</div> : loadFailed ? null : items.length === 0 ? <div className="dashboard-empty"><strong>{props.t.noBranches}</strong></div> : <div className="expansion-card-grid">
       {items.map((item) => <article className="profile-page-card expansion-card" key={item.id}>
-        <div className="expansion-card-heading"><div><span className="section-kicker">{props.t.branch} / {String(item.id).padStart(2, "0")}</span><h3>{item.branch_name}</h3></div>{props.manager && <button className="text-button" type="button" onClick={() => edit(item)}>{props.t.editBranch}</button>}</div>
+        <div className="expansion-card-heading"><div><span className="section-kicker">{props.t.branch}</span><h3>{item.branch_name}</h3></div>{props.manager && <button className="text-button" type="button" onClick={() => edit(item)}>{props.t.editBranch}</button>}</div>
         {item.description && <p>{item.description}</p>}
         <dl className="expansion-definition-grid">
           {item.address && <div><dt>{props.t.branchAddress}</dt><dd>{item.address}{item.city ? `, ${item.city}` : ""}</dd></div>}
@@ -83,7 +93,10 @@ export default function BranchesPage(props: { token: string; manager: boolean; l
           {item.facilities.length > 0 && <div><dt>{props.t.facilities}</dt><dd>{item.facilities.join(" · ")}</dd></div>}
         </dl>
         {!item.is_active && <span className="role-tag">{props.t.inactive}</span>}
-        {item.created_at && <time dateTime={item.created_at}>{formatLocalizedDate(new Date(item.created_at), props.language, { dateStyle: "medium" })}</time>}
+        <div className="branch-card-actions">
+          <span>{props.classesLoading ? props.t.loading : `${props.classes.filter((gymClass) => gymClass.branch_id === item.id && Date.parse(gymClass.starts_at) >= Date.now()).length} ${props.t.upcomingClasses.toLocaleLowerCase()}`}</span>
+          <button className="outline-button" type="button" onClick={() => props.onViewClasses(item.id)}>{props.t.browseClasses}<ActionIcon name="open" /></button>
+        </div>
       </article>)}
     </div>}
   </section>;

@@ -4,8 +4,11 @@ import { BookingCard } from "./MemberBookingsPage";
 import { notificationsTitle } from "./NotificationsPanel";
 import type { AppPage } from "./AppLayout";
 import type { messages } from "./i18n";
-import type { AuthMode, Booking, GymClass, Language, Membership, PaymentHistoryItem, Trainer, User } from "./types";
+import type { AuthMode, Booking, Branch, GymClass, Language, Membership, PaymentHistoryItem, Trainer, User } from "./types";
 import { almatyDateKey, formatLocalizedDate } from "./dateFormat";
+import ClassArtwork from "./ClassArtwork";
+import { localizedClassType } from "./classTypeLabels";
+import ActionIcon from "./ActionIcon";
 
 type Translations = typeof messages.en;
 
@@ -26,6 +29,11 @@ interface DashboardPageProps {
   trainers: Trainer[];
   trainersLoading: boolean;
   trainersError: string;
+  onRetryTrainers: () => void;
+  branches: Branch[];
+  branchesLoading: boolean;
+  branchesError: string;
+  onRetryBranches: () => void;
   language: Language;
   t: Translations;
   busy: boolean;
@@ -87,21 +95,19 @@ export default function DashboardPage(props: DashboardPageProps) {
   if (user?.role === "admin" && props.token) {
     return (
       <div className="dashboard-page">
-        <div className="dashboard-admin-intro">
-          <div className="section-kicker"><span>01</span> / {t.dashboard}</div>
-          <h2>{t.dashboardTitle}, {user.name.split(" ")[0]}<span className="heading-period">.</span></h2>
-          <p>{t.dashboardIntro}</p>
-        </div>
         <AdminOverview token={props.token} language={props.language} view="dashboard" />
         <section className="dashboard-quick-panel" aria-labelledby="admin-quick-actions-title">
           <h3 id="admin-quick-actions-title">{t.quickActions}</h3>
           <div className="dashboard-quick-actions">
-            <button className="outline-button" type="button" onClick={() => props.onNavigate("users")}>{t.users}<span aria-hidden="true">↗</span></button>
-            <button className="outline-button" type="button" onClick={() => props.onNavigate("manageClasses")}>{t.classEditor}<span aria-hidden="true">↗</span></button>
-            <button className="outline-button" type="button" onClick={() => props.onNavigate("adminBookings")}>{t.allBookings}<span aria-hidden="true">↗</span></button>
-            <button className="outline-button" type="button" onClick={() => props.onNavigate("adminPayments")}>{t.payments}<span aria-hidden="true">↗</span></button>
-            <button className="outline-button" type="button" onClick={() => props.onNavigate("trainers")}>{t.trainers}<span aria-hidden="true">↗</span></button>
-            <button className="outline-button" type="button" onClick={() => props.onNavigate("notifications")}>{notificationsTitle(props.language)}<span aria-hidden="true">↗</span></button>
+            <button className="outline-button" type="button" onClick={() => props.onNavigate("users")}>{t.users}<ActionIcon name="open" /></button>
+            <button className="outline-button" type="button" onClick={() => props.onNavigate("manageClasses")}>{t.classes}</button>
+            <button className="outline-button" type="button" onClick={() => props.onNavigate("adminBookings")}>{t.allBookings}<ActionIcon name="open" /></button>
+            <button className="outline-button" type="button" onClick={() => props.onNavigate("adminPayments")}>{t.payments}<ActionIcon name="open" /></button>
+            <button className="outline-button" type="button" onClick={() => props.onNavigate("trainers")}>{t.trainers}<ActionIcon name="open" /></button>
+            <button className="outline-button" type="button" onClick={() => props.onNavigate("branches")}>{t.branches}<ActionIcon name="open" /></button>
+            <button className="outline-button" type="button" onClick={() => props.onNavigate("attendance")}>{t.staffAttendanceTitle}<ActionIcon name="open" /></button>
+            <button className="outline-button" type="button" onClick={() => props.onNavigate("support")}>{t.feedbackInboxTitle}<ActionIcon name="open" /></button>
+            <button className="outline-button" type="button" onClick={() => props.onNavigate("notifications")}>{notificationsTitle(props.language)}<ActionIcon name="open" /></button>
           </div>
         </section>
       </div>
@@ -113,7 +119,7 @@ export default function DashboardPage(props: DashboardPageProps) {
       <div className="dashboard-page">
         <section className="dashboard-welcome-panel" aria-labelledby="dashboard-welcome-title">
           <div className="dashboard-welcome-copy">
-            <div className="section-kicker"><span>01</span> / {t.dashboard}</div>
+            <div className="section-kicker">{t.dashboard}</div>
             <h2 id="dashboard-welcome-title">{t.dashboardTitle}, {user.name.split(" ")[0]}<span className="heading-period">.</span></h2>
             <p>{t.dashboardIntro}</p>
           </div>
@@ -131,16 +137,9 @@ export default function DashboardPage(props: DashboardPageProps) {
             )}
           </div>
           <div className="dashboard-quick-links">
-            <button type="button" className="outline-button" onClick={() => props.onNavigate("classes")}>{t.browseClasses}<span aria-hidden="true">↗</span></button>
-            {user.role === "member" && <>
-              <button type="button" className="text-button" onClick={() => props.onNavigate("bookings")}>{t.myBookings}<span className="booking-count">{activeBookings.length}</span></button>
-              <button type="button" className="text-button" onClick={() => props.onNavigate("trainers")}>{t.trainers}<span aria-hidden="true">↗</span></button>
-              <button type="button" className="text-button" onClick={() => props.onNavigate("memberships")}>{t.memberships}<span aria-hidden="true">↗</span></button>
-              <button type="button" className="text-button" onClick={() => props.onNavigate("payments")}>{t.payments}<span aria-hidden="true">↗</span></button>
-            </>}
+            <button type="button" className="outline-button" onClick={() => props.onNavigate(user.role === "staff" ? "manageClasses" : "classes")}>{user.role === "staff" ? t.classes : t.browseClasses}<ActionIcon name="open" /></button>
             {user.role === "staff" && <>
-              <button type="button" className="text-button" onClick={() => props.onNavigate("manageClasses")}>{t.classEditor}<span aria-hidden="true">↗</span></button>
-              <button type="button" className="text-button" onClick={() => props.onNavigate("trainers")}>{t.trainers}<span aria-hidden="true">↗</span></button>
+              <button type="button" className="text-button" onClick={() => props.onNavigate("attendance")}>{t.staffAttendanceTitle}<ActionIcon name="open" /></button>
             </>}
           </div>
         </section>
@@ -158,14 +157,14 @@ export default function DashboardPage(props: DashboardPageProps) {
               ) : props.upcomingBookings.length > 0 ? (
                 <div className="dashboard-booking-list">
                   {props.upcomingBookings.slice(0, 3).map((booking) => (
-                    <BookingCard key={booking.id} booking={booking} language={props.language} t={t} busy={props.busy} />
+                    <BookingCard key={booking.id} booking={booking} language={props.language} t={t} busy={props.busy} showArtwork />
                   ))}
                 </div>
               ) : (
                 <div className="dashboard-empty">
                   <strong>{t.noUpcomingBookings}</strong>
                   <span>{activeBookings.length === 0 ? t.noBookingsHint : t.noUpcomingHint}</span>
-                  <button className="dashboard-empty-link" type="button" onClick={() => props.onNavigate("classes")}>{t.exploreClasses}<span aria-hidden="true">↗</span></button>
+                  <button className="dashboard-empty-link" type="button" onClick={() => props.onNavigate("classes")}>{t.exploreClasses}<ActionIcon name="open" /></button>
                 </div>
               )}
             </section>
@@ -177,7 +176,7 @@ export default function DashboardPage(props: DashboardPageProps) {
                 <div className="dashboard-mini-empty" role="status" aria-live="polite">{t.loading}</div>
               ) : recentBooking ? (
                 <div className="dashboard-booking-list">
-                  <BookingCard booking={recentBooking} language={props.language} t={t} busy={props.busy} kicker={t.recentBooking} />
+                  <BookingCard booking={recentBooking} language={props.language} t={t} busy={props.busy} kicker={t.recentBooking} showArtwork />
                 </div>
               ) : (
                 <div className="dashboard-mini-empty"><strong>{t.noRecentBooking}</strong><span>{t.noBookingsHint}</span></div>
@@ -191,10 +190,10 @@ export default function DashboardPage(props: DashboardPageProps) {
                 <strong className="member-summary-value">{activeMembership.plan_name}</strong>
                 <p>{activeMembership.access_scope === "all_branches" ? t.allBranchesAccess : activeMembership.branch_name || t.notAvailable}</p>
                 {activeMembership.end_date && <small>{t.endDate}: {activeMembership.end_date}</small>}
-                <button className="text-button" type="button" onClick={() => props.onNavigate("memberships")}>{t.membershipHistory}<span aria-hidden="true">↗</span></button>
+                <button className="text-button" type="button" onClick={() => props.onNavigate("memberships")}>{t.membershipHistory}<ActionIcon name="open" /></button>
               </> : <>
                 <p>{t.membershipEmpty}</p>
-                <button className="text-button" type="button" onClick={() => props.onNavigate("memberships")}>{t.viewPlans}<span aria-hidden="true">↗</span></button>
+                <button className="text-button" type="button" onClick={() => props.onNavigate("memberships")}>{t.viewPlans}<ActionIcon name="open" /></button>
               </>}
             </article>
             <article className="dashboard-detail-card member-dashboard-summary-card">
@@ -211,7 +210,7 @@ export default function DashboardPage(props: DashboardPageProps) {
                   </div>;
                 })}
               </div> : <div className="dashboard-mini-empty">{t.noRecentPayments}</div>}
-              <button className="text-button" type="button" onClick={() => props.onNavigate("payments")}>{t.paymentHistoryTitle}<span aria-hidden="true">↗</span></button>
+              <button className="text-button" type="button" onClick={() => props.onNavigate("payments")}>{t.paymentHistoryTitle}<ActionIcon name="open" /></button>
             </article>
           </section>
           </>
@@ -219,7 +218,7 @@ export default function DashboardPage(props: DashboardPageProps) {
           <section className="dashboard-detail-card staff-schedule" aria-labelledby="staff-schedule-title">
             <div className="dashboard-detail-heading">
               <div><h3 id="staff-schedule-title">{t.nextScheduledClasses}</h3><p>{t.dashboardClassesNote}</p></div>
-              <button className="dashboard-discovery-link" type="button" onClick={() => props.onNavigate("classes")}>{t.browseClasses}<span aria-hidden="true">↗</span></button>
+              <button className="dashboard-discovery-link" type="button" onClick={() => props.onNavigate("classes")}>{t.browseClasses}<ActionIcon name="open" /></button>
             </div>
             {props.classesLoading ? <div className="dashboard-mini-empty" role="status" aria-live="polite">{t.loading}</div> : upcomingClasses.length > 0 ? (
               <div className="staff-schedule-list">
@@ -243,6 +242,7 @@ export default function DashboardPage(props: DashboardPageProps) {
     .sort((first, second) => Date.parse(first.starts_at) - Date.parse(second.starts_at))
     .slice(0, 3);
   const featuredTrainers = props.trainers.slice(0, 3);
+  const featuredBranches = props.branches.filter((branch) => branch.is_active).slice(0, 3);
 
   return (
     <div className="dashboard-page guest-dashboard">
@@ -252,28 +252,28 @@ export default function DashboardPage(props: DashboardPageProps) {
           <h1>{t.titleLine1}<br />{t.titleLine2} <em>{t.titleAccent}</em></h1>
           <p className="hero-intro">{t.intro}</p>
           <div className="guest-actions">
-            <button className="submit-button" type="button" onClick={() => props.onNavigate("classes")}>{t.exploreClasses}<span aria-hidden="true">↗</span></button>
+            <button className="submit-button" type="button" onClick={() => props.onNavigate("classes")}>{t.exploreClasses}<ActionIcon name="open" /></button>
           </div>
-          <div className="hero-note"><span className="note-spark">✳</span><span>01 / {t.heroNote}</span></div>
+          <div className="hero-note"><span className="hero-note-dot" aria-hidden="true" /><span>{t.heroNote}</span></div>
         </div>
-        <div className="hero-image" role="img" aria-label={t.heroImageAlt}>
+        <div className="hero-image">
+          <img className="hero-photo" src="/images/home-studio.jpg" alt={t.heroImageAlt} width="1600" height="900" fetchPriority="high" />
           <div className="image-caption"><span className="caption-dot" /> {t.heroImageCaption}</div>
-          <div className="hero-sticker"><span className="sticker-top">{t.stickerTop}</span><span className="sticker-mark">↗</span><span className="sticker-bottom">{t.stickerBottom}</span></div>
         </div>
-        <div className="hero-index">{t.heroIndex}</div>
       </section>
 
       <section className="guest-discovery" aria-label={t.guestPreviewTitle}>
         <div className="guest-discovery-panel">
           <div className="guest-discovery-heading">
-            <div><div className="section-kicker"><span>02</span> / {t.schedule}</div><h2>{t.guestClassesTitle}</h2><p>{t.guestClassesIntro}</p></div>
-            <button className="guest-discovery-link" type="button" onClick={() => props.onNavigate("classes")}>{t.exploreClasses} ↗</button>
+            <div><div className="section-kicker">{t.schedule}</div><h2>{t.guestClassesTitle}</h2><p>{t.guestClassesIntro}</p></div>
+            <button className="guest-discovery-link" type="button" onClick={() => props.onNavigate("classes")}>{t.exploreClasses}<ActionIcon name="open" /></button>
           </div>
-          {props.classesLoading ? <div className="guest-empty" role="status" aria-live="polite">{t.loading}</div> : featuredClasses.length > 0 ? (
+          {props.classesLoading ? <div className="guest-class-skeleton-list" role="status" aria-label={t.loading} aria-busy="true">{[0, 1, 2].map((item) => <span className="skeleton-block" key={item} aria-hidden="true" />)}</div> : featuredClasses.length > 0 ? (
             <div className="guest-class-preview-list">
               {featuredClasses.map((gymClass) => (
                 <article className="guest-class-preview" key={gymClass.id}>
-                  <div><h3>{gymClass.title}</h3><p>{t.trainer}: {gymClass.trainer} · {gymClass.location || t.location}</p></div>
+                  <ClassArtwork className="guest-class-artwork" classType={gymClass.class_type} title={gymClass.title} />
+                  <div><span className="guest-class-type">{localizedClassType(gymClass.class_type, props.language) || t.classType}</span><h3>{gymClass.title}</h3><p>{t.trainer}: {gymClass.trainer} · {gymClass.location || t.location}</p></div>
                   <time dateTime={gymClass.starts_at}>{formatClassTime(gymClass.starts_at, props.language)}</time>
                 </article>
               ))}
@@ -282,10 +282,10 @@ export default function DashboardPage(props: DashboardPageProps) {
         </div>
         <div className="guest-discovery-panel">
           <div className="guest-discovery-heading">
-            <div><div className="section-kicker"><span>03</span> / {t.guestTrainersTitle}</div><h2>{t.guestTrainersTitle}</h2><p>{t.guestTrainersIntro}</p></div>
-            <button className="guest-discovery-link" type="button" onClick={() => props.onNavigate("trainers")}>{t.trainerDirectory} ↗</button>
+            <div><div className="section-kicker">{t.guestTrainersTitle}</div><h2>{t.guestTrainersTitle}</h2><p>{t.guestTrainersIntro}</p></div>
+            <button className="guest-discovery-link" type="button" onClick={() => props.onNavigate("trainers")}>{t.trainerDirectory}<ActionIcon name="open" /></button>
           </div>
-          {props.trainersLoading ? <div className="guest-empty" role="status" aria-live="polite">{t.trainerLoading}</div> : featuredTrainers.length > 0 ? (
+          {props.trainersLoading ? <div className="guest-trainer-skeleton-list" role="status" aria-label={t.trainerLoading} aria-busy="true">{[0, 1, 2].map((item) => <span className="skeleton-block" key={item} aria-hidden="true" />)}</div> : featuredTrainers.length > 0 ? (
             <div className="guest-trainer-list">
               {featuredTrainers.map((trainer) => (
                 <article className="guest-trainer-card" key={trainer.id}>
@@ -294,7 +294,23 @@ export default function DashboardPage(props: DashboardPageProps) {
                 </article>
               ))}
             </div>
-          ) : props.trainersError ? <div className="message message-error" role="alert"><span aria-hidden="true">!</span>{props.trainersError}</div> : <div className="guest-empty">{t.guestNoTrainers}</div>}
+          ) : props.trainersError ? <div className="message message-error" role="alert"><span aria-hidden="true">!</span>{props.trainersError}<button className="text-button" type="button" onClick={props.onRetryTrainers}>{t.retry}</button></div> : <div className="guest-empty">{t.guestNoTrainers}</div>}
+        </div>
+        <div className="guest-discovery-panel guest-branch-panel">
+          <div className="guest-discovery-heading">
+            <div><div className="section-kicker">{t.branches}</div><h2>{t.branches}</h2><p>{t.branchesIntro}</p></div>
+            <button className="guest-discovery-link" type="button" onClick={() => props.onNavigate("branches")}>{t.viewAllBranches}<ActionIcon name="open" /></button>
+          </div>
+          {props.branchesLoading ? <div className="guest-branch-skeleton-list" role="status" aria-label={t.loading} aria-busy="true">{[0, 1, 2].map((item) => <span className="skeleton-block" key={item} aria-hidden="true" />)}</div> : props.branchesError ? (
+            <div className="message message-error" role="alert"><span aria-hidden="true">!</span>{props.branchesError}<button className="text-button" type="button" onClick={props.onRetryBranches}>{t.retry}</button></div>
+          ) : featuredBranches.length > 0 ? (
+            <div className="guest-branch-list">
+              {featuredBranches.map((branch) => <article className="guest-branch-card" key={branch.id}>
+                <span className="guest-branch-icon" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round"><path d="M19 10c0 5-7 11-7 11S5 15 5 10a7 7 0 1 1 14 0Z" /><circle cx="12" cy="10" r="2.3" /></svg></span>
+                <div><h3>{branch.branch_name}</h3><p>{[branch.address, branch.city].filter(Boolean).join(", ") || t.notAvailable}</p></div>
+              </article>)}
+            </div>
+          ) : <div className="guest-empty">{t.noBranches}</div>}
         </div>
       </section>
 
@@ -321,13 +337,11 @@ export default function DashboardPage(props: DashboardPageProps) {
               <label className="consent-checkbox"><input type="checkbox" checked={props.authMarketingOptIn} onChange={(event) => props.onAuthMarketingOptInChange(event.target.checked)} />{t.marketingConsent}</label>
               <span className="form-hint">{t.passwordHint}</span>
             </>}
-            <button className="submit-button" type="submit" disabled={props.busy}>{props.busy ? "…" : props.authMode === "login" ? t.login : t.register}<span aria-hidden="true">↗</span></button>
+            <button className="submit-button" type="submit" disabled={props.busy}>{props.busy ? "…" : props.authMode === "login" ? t.login : t.register}<ActionIcon name="open" /></button>
           </form>
           {props.authMode === "login" && <button className="text-button recovery-link" type="button" onClick={() => props.onNavigate("recovery")}>{t.forgotPassword}</button>}
           <div className="secure-note">{t.privateDetails}</div>
-          <div className="card-corner">FF / 01</div>
         </section>
-        <aside className="quote-card"><span className="quote-mark">“</span><blockquote>{t.quote}</blockquote><div className="quote-credit"><span /> {t.quoteCredit}</div></aside>
       </div>
     </div>
   );

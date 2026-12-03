@@ -24,7 +24,7 @@ from pathlib import Path
 from unittest.mock import patch
 from urllib.parse import urlsplit
 
-from fastapi import FastAPI, HTTPException
+from fastapi import FastAPI, HTTPException, Request
 from app.config import APP_ENV, DATABASE_URL
 from sqlalchemy import create_engine, event, func, inspect, select, update
 from sqlalchemy.dialects import postgresql
@@ -74,7 +74,12 @@ from app.postgres_models import (
 from app.security import create_access_token, hash_password, verify_password
 from app.time_utils import application_date, application_day_utc_bounds, application_today
 from migrations.add_revoked_tokens import MigrationError, validate_test_url
-from app.main import app as main_app, database_readiness_check, lifespan
+from app.main import (
+    app as main_app,
+    database_operational_error_handler,
+    database_readiness_check,
+    lifespan,
+)
 from app.database import Base
 from app.payment_stats import router as payment_stats_router
 
@@ -243,6 +248,21 @@ class PostgresSchemaApiTests(unittest.TestCase):
         self.assertIn("rating BETWEEN 1 AND 5", week14)
         self.assertIn("'initial-' || booking.booking_id::text", week14)
         self.assertIn("       NULL\nFROM public.bookings AS booking", week14)
+        week17 = (Path(__file__).parents[1] / "migrations" / "week17_trainer_review_ratings.sql").read_text()
+        self.assertIn("ADD COLUMN trainer_id INTEGER NULL", week17)
+        self.assertEqual(week17.count("ADD COLUMN trainer_id INTEGER NULL"), 1)
+        self.assertIn("ARRAY['class_attendance', 'class_reviews']", week17)
+        self.assertIn("REFERENCES public.trainers(trainer_id)", week17)
+        self.assertIn("ON DELETE SET NULL", week17)
+        self.assertIn("index_name := target_table || '_trainer_id_idx';", week17)
+        self.assertIn("BEGIN;", week17)
+        self.assertIn("COMMIT;", week17)
+        # ON DELETE SET NULL is the FK behavior when a trainer is deleted in
+        # the future; it is not a destructive statement executed by migration.
+        self.assertNotRegex(
+            week17,
+            r"(?im)^\s*(UPDATE\b|DELETE\s+FROM\b|TRUNCATE\b|DROP\b)",
+        )
         self.assertEqual(week14.count("BEGIN;"), 1)
         self.assertEqual(week14.count("COMMIT;"), 1)
         self.assertIn("status IN ('confirmed', 'cancelled')", {str(c.sqltext) for c in PgBookingEvent.__table__.constraints if c.__class__.__name__ == "CheckConstraint"})
@@ -543,7 +563,34 @@ class PostgresSchemaApiTests(unittest.TestCase):
             )
         self.assertEqual(
             ready_session.statements,
-            ["SET LOCAL statement_timeout = '1000ms'", "SELECT 1"],
+            ["SELECT set_config('statement_timeout', '1000ms', true)"],
+        )
+
+    def test_dropped_database_connection_returns_safe_retryable_status(self):
+        from sqlalchemy.exc import OperationalError
+
+        request = Request({
+            "type": "http",
+            "method": "GET",
+            "path": "/api/classes",
+            "headers": [],
+            "query_string": b"",
+            "scheme": "http",
+            "server": ("testserver", 80),
+            "client": ("testclient", 1234),
+            "http_version": "1.1",
+        })
+        error = OperationalError(
+            "SELECT ...",
+            {},
+            RuntimeError("server closed connection unexpectedly"),
+            connection_invalidated=True,
+        )
+        response = database_operational_error_handler(request, error)
+        self.assertEqual(response.status_code, 503)
+        self.assertEqual(
+            json.loads(response.body),
+            {"detail": "The database connection is temporarily unavailable. Please retry."},
         )
 
         # SQLAlchemy connection failures are the only errors translated to a
@@ -679,6 +726,49 @@ class PostgresSchemaApiTests(unittest.TestCase):
     def call(self, method, path, role=None, body=None):
         token = self.tokens.get(role) if role else None
         return asgi_request(self.app, method, path, body, token)
+
+    def test_class_schedule_uses_one_data_query_for_related_details(self):
+        with self.sessions() as db:
+            for index in range(2):
+                trainer = PgTrainer(
+                    full_name=f"Coach {index + 2}",
+                    email=f"coach{index + 2}@example.test",
+                    specialization="Mobility",
+                    experience=3,
+                )
+                db.add(trainer)
+                db.flush()
+                db.add(PgClass(
+                    title=f"Mobility {index + 1}",
+                    starts_at=self.gym_class.starts_at + timedelta(hours=index + 1),
+                    ends_at=self.gym_class.ends_at + timedelta(hours=index + 1),
+                    capacity=8,
+                    price=Decimal("2500.00"),
+                    trainer_id=trainer.id,
+                ))
+            db.commit()
+
+        statements = []
+
+        def record_select(_connection, _cursor, statement, _parameters, _context, _executemany):
+            if statement.lstrip().upper().startswith("SELECT"):
+                statements.append(statement)
+
+        event.listen(self.engine, "before_cursor_execute", record_select)
+        try:
+            status_code, classes = self.call("GET", "/api/classes")
+        finally:
+            event.remove(self.engine, "before_cursor_execute", record_select)
+
+        self.assertEqual(status_code, 200)
+        self.assertEqual(len(classes), 3)
+        class_queries = [statement for statement in statements if "FROM classes" in statement]
+        self.assertEqual(len(class_queries), 1)
+        self.assertIn("JOIN trainers", class_queries[0])
+        self.assertIn("bookings", class_queries[0])
+        self.assertIn("class_reviews", class_queries[0])
+        self.assertIn("class_details", class_queries[0])
+        self.assertLessEqual(len(statements), 2)  # one catalog check plus one joined schedule query
 
     def test_membership_and_payment_history_lists_use_batched_relationship_queries(self):
         with self.sessions() as db:
@@ -905,7 +995,55 @@ class PostgresSchemaApiTests(unittest.TestCase):
             for status in ("attended", "not_checked_in"):
                 code, row = self.call("PUT", path, role, {"status": status})
                 self.assertEqual((code, row["status"]), (200, status))
+        with self.sessions() as db:
+            snapshot = db.get(PgClassAttendance, booking.id)
+            self.assertEqual(snapshot.trainer_id, self.trainer.id)
         self.assertEqual(self.call("PUT", future_path, "trainer", {"status": "attended"})[0], 409)
+
+    def test_repeating_attended_does_not_infer_legacy_trainer_snapshot(self):
+        """A current trainer assignment cannot be retroactively applied to old attendance."""
+        with self.sessions() as db:
+            now = datetime.now(timezone.utc)
+            replacement = PgTrainer(
+                full_name="Replacement Attendance Trainer",
+                email="replacement-attendance@example.test",
+                specialization="Strength",
+                experience=5,
+            )
+            db.add(replacement)
+            db.flush()
+            gym_class = PgClass(
+                title="Legacy Attendance Session",
+                starts_at=now - timedelta(minutes=5),
+                ends_at=now + timedelta(minutes=40),
+                capacity=5,
+                price=Decimal("3000.00"),
+                trainer_id=replacement.id,
+            )
+            db.add(gym_class)
+            db.flush()
+            booking = PgBooking(member_id=self.member.id, gym_class_id=gym_class.id, status="confirmed")
+            db.add(booking)
+            db.flush()
+            db.add(PgClassAttendance(
+                booking_id=booking.id,
+                status="attended",
+                checked_in_at=now - timedelta(minutes=2),
+                trainer_id=None,
+            ))
+            db.commit()
+            class_id, booking_id = gym_class.id, booking.id
+
+        code, response = self.call(
+            "PUT",
+            f"/api/trainer/classes/{class_id}/attendance/{booking_id}",
+            "admin",
+            {"status": "attended"},
+        )
+        self.assertEqual((code, response["status"]), (200, "attended"))
+        with self.sessions() as db:
+            attendance = db.get(PgClassAttendance, booking_id)
+            self.assertIsNone(attendance.trainer_id)
 
     def test_trainer_dashboard_query_count_does_not_grow_per_class(self):
         with self.sessions() as db:
@@ -969,6 +1107,9 @@ class PostgresSchemaApiTests(unittest.TestCase):
         )
         self.assertEqual(checkin_status, 200)
         self.assertEqual(checkin_result["status"], "attended")
+        with self.sessions() as db:
+            attendance_record = db.get(PgClassAttendance, booking_id)
+            self.assertEqual(attendance_record.trainer_id, self.ids["trainer"])
         self.assertEqual(self.call("POST", f"/api/me/bookings/{booking_id}/check-in", "member", {"code": code_result["code"]})[0], 409)
         status_code, attendance = self.call("GET", "/api/me/attendance", "member")
         self.assertEqual(status_code, 200)
@@ -2414,6 +2555,9 @@ class PostgresSchemaApiTests(unittest.TestCase):
         }
         self.assertEqual(self.call("POST", "/api/feedback", body=draft)[0], 401)
         self.assertEqual(self.call("GET", "/api/feedback/me")[0], 401)
+        self.assertEqual(self.call("POST", "/api/feedback", "staff", draft)[0], 403)
+        self.assertEqual(self.call("GET", "/api/feedback/me", "staff")[0], 403)
+        self.assertEqual(self.call("POST", "/api/feedback", "admin", draft)[0], 403)
         self.assertEqual(self.call("POST", "/api/feedback", "member", {**draft, "user_id": self.ids["admin"]})[0], 422)
         self.assertEqual(self.call("POST", "/api/feedback", "member", {**draft, "message": "short"})[0], 422)
 
@@ -2452,8 +2596,10 @@ class PostgresSchemaApiTests(unittest.TestCase):
             saved = db.get(PgFeedback, own_result["id"])
             self.assertEqual(saved.user_id, self.ids["member"])
         self.assertEqual(self.call("GET", "/api/admin/feedback", "member")[0], 403)
-        staff_code, inbox = self.call("GET", "/api/admin/feedback", "staff")
-        self.assertEqual(staff_code, 200)
+        self.assertEqual(self.call("GET", "/api/admin/feedback", "staff")[0], 403)
+        self.assertEqual(self.call("PATCH", f"/api/admin/feedback/{own_result['id']}", "staff", {"status": "reviewed"})[0], 403)
+        admin_code, inbox = self.call("GET", "/api/admin/feedback", "admin")
+        self.assertEqual(admin_code, 200)
         self.assertEqual({item["id"] for item in inbox}, {own_result["id"], other_result["id"]})
         self.assertIn("user_email", inbox[0])
         self.assertEqual(
@@ -2461,7 +2607,7 @@ class PostgresSchemaApiTests(unittest.TestCase):
             403,
         )
         status_code, updated = self.call(
-            "PATCH", f"/api/admin/feedback/{own_result['id']}", "staff", {"status": "reviewed"}
+            "PATCH", f"/api/admin/feedback/{own_result['id']}", "admin", {"status": "reviewed"}
         )
         self.assertEqual(status_code, 200)
         self.assertEqual(updated["status"], "reviewed")
@@ -2542,6 +2688,9 @@ class PostgresSchemaApiTests(unittest.TestCase):
                 ends_at=datetime.now(timezone.utc) - timedelta(days=3) + timedelta(minutes=45),
                 capacity=5,
                 price=Decimal("0"),
+                # Existing class assignments do not prove which trainer was
+                # assigned when a historical review was originally created.
+                trainer_id=self.ids["trainer"],
             )
             db.add_all([completed, upcoming, in_progress, unknown_end, legacy_completed])
             db.flush()
@@ -2564,11 +2713,13 @@ class PostgresSchemaApiTests(unittest.TestCase):
             db.flush()
             db.add(PgClassAttendance(
                 booking_id=own_completed.id,
+                trainer_id=self.ids["trainer"],
                 status="attended",
                 checked_in_at=datetime.now(timezone.utc) - timedelta(days=2),
             ))
             db.add(PgClassAttendance(
                 booking_id=other_completed.id,
+                trainer_id=self.ids["trainer"],
                 status="attended",
                 checked_in_at=datetime.now(timezone.utc) - timedelta(days=2),
             ))
@@ -2615,12 +2766,36 @@ class PostgresSchemaApiTests(unittest.TestCase):
             self.call("PUT", f"/api/me/bookings/{legacy_booking_id}/review", "member", {"rating": 5, "comment": "No attendance"})[0],
             403,
         )
+        # Assignment changed after session attendance but before review. The
+        # trainer rating must use the session snapshot, not today's assignment.
+        with self.sessions() as db:
+            replacement_before_review = PgTrainer(
+                full_name="Review Coach Changed Before Review",
+                email="review-coach-before@example.test",
+                specialization="Mobility",
+                experience=4,
+            )
+            db.add(replacement_before_review)
+            db.flush()
+            db.get(PgClass, completed_id).trainer_id = replacement_before_review.id
+            replacement_before_review_id = replacement_before_review.id
+            db.commit()
         code, saved = self.call(
             "PUT", f"/api/me/bookings/{completed_booking_id}/review", "member", {"rating": 4, "comment": "Good session"}
         )
         self.assertEqual(code, 200)
         self.assertEqual(saved["rating"], 4)
         self.assertIsNone(saved["member_name"])
+        with self.sessions() as db:
+            saved_review = db.scalar(select(PgClassReview).where(PgClassReview.booking_id == completed_booking_id))
+            self.assertEqual(saved_review.trainer_id, self.ids["trainer"])
+            historical_review = db.scalar(select(PgClassReview).where(PgClassReview.booking_id == legacy_booking_id))
+            self.assertIsNone(historical_review.trainer_id)
+        trainer_code_before_change, trainer_rows_before_change = self.call("GET", "/api/trainers")
+        self.assertEqual(trainer_code_before_change, 200)
+        trainers_before_change = {item["id"]: item for item in trainer_rows_before_change}
+        self.assertEqual(trainers_before_change[self.ids["trainer"]]["review_count"], 1)
+        self.assertEqual(trainers_before_change[replacement_before_review_id]["review_count"], 0)
         summary_code, summary = self.call("GET", f"/api/classes/{completed_id}")
         self.assertEqual(summary_code, 200)
         self.assertEqual((summary["average_rating"], summary["review_count"]), (4.0, 1))
@@ -2661,10 +2836,106 @@ class PostgresSchemaApiTests(unittest.TestCase):
         self.assertEqual(legacy_reviews[0]["comment"], "Historical review without attendance data")
         legacy_detail = self.call("GET", f"/api/classes/{legacy_completed_id}")[1]
         self.assertEqual((legacy_detail["average_rating"], legacy_detail["review_count"]), (4.0, 1))
+        with self.sessions() as db:
+            reassigned_trainer = PgTrainer(
+                full_name="Reassigned Review Coach",
+                email="reassigned-review-coach@example.test",
+                specialization="Mobility",
+                experience=4,
+            )
+            db.add(reassigned_trainer)
+            db.flush()
+            reassigned_trainer_id = reassigned_trainer.id
+            completed_class = db.get(PgClass, completed_id)
+            completed_class.trainer_id = reassigned_trainer_id
+            db.commit()
+        trainer_code, trainer_rows = self.call("GET", "/api/trainers")
+        self.assertEqual(trainer_code, 200)
+        trainer_by_id = {item["id"]: item for item in trainer_rows}
+        self.assertEqual(trainer_by_id[self.ids["trainer"]]["review_count"], 2)
+        self.assertEqual(trainer_by_id[self.ids["trainer"]]["average_rating"], 2.0)
+        self.assertEqual(trainer_by_id[replacement_before_review_id]["review_count"], 0)
+        self.assertEqual(trainer_by_id[reassigned_trainer_id]["review_count"], 0)
+        self.assertIsNone(trainer_by_id[reassigned_trainer_id]["average_rating"])
+        _, reassigned_class_detail = self.call("GET", f"/api/classes/{completed_id}")
+        self.assertEqual((reassigned_class_detail["average_rating"], reassigned_class_detail["review_count"]), (2.0, 2))
         self.assertEqual(
             self.call("PUT", f"/api/me/bookings/{upcoming_booking_id}/review", "other", {"rating": 4, "comment": "Not owner"})[0],
             404,
         )
+
+    def test_new_review_does_not_infer_trainer_for_historical_attendance(self):
+        with self.sessions() as db:
+            completed = PgClass(
+                title="Historical Attendance Snapshot Missing",
+                starts_at=datetime.now(timezone.utc) - timedelta(days=2),
+                ends_at=datetime.now(timezone.utc) - timedelta(days=2) + timedelta(minutes=45),
+                capacity=5,
+                price=Decimal("0"),
+                trainer_id=self.ids["trainer"],
+            )
+            db.add(completed)
+            db.flush()
+            booking = PgBooking(member_id=self.member.id, gym_class_id=completed.id, status="confirmed")
+            db.add(booking)
+            db.flush()
+            db.add(PgClassAttendance(
+                booking_id=booking.id,
+                status="attended",
+                checked_in_at=datetime.now(timezone.utc) - timedelta(days=2),
+                trainer_id=None,
+            ))
+            db.commit()
+            booking_id = booking.id
+        code, _result = self.call(
+            "PUT", f"/api/me/bookings/{booking_id}/review", "member", {"rating": 5, "comment": "Good"}
+        )
+        self.assertEqual(code, 200)
+        with self.sessions() as db:
+            review = db.scalar(select(PgClassReview).where(PgClassReview.booking_id == booking_id))
+            self.assertIsNone(review.trainer_id)
+
+    def test_review_submit_stays_compatible_before_trainer_snapshot_migration(self):
+        with self.sessions() as db:
+            completed = PgClass(
+                title="Review Before Snapshot Migration",
+                starts_at=datetime.now(timezone.utc) - timedelta(days=2),
+                ends_at=datetime.now(timezone.utc) - timedelta(days=2) + timedelta(minutes=45),
+                capacity=5,
+                price=Decimal("0"),
+                trainer_id=self.ids["trainer"],
+            )
+            db.add(completed)
+            db.flush()
+            booking = PgBooking(member_id=self.member.id, gym_class_id=completed.id, status="confirmed")
+            db.add(booking)
+            db.flush()
+            db.add(PgClassAttendance(
+                booking_id=booking.id,
+                status="attended",
+                checked_in_at=datetime.now(timezone.utc) - timedelta(days=2),
+            ))
+            db.commit()
+            booking_id = booking.id
+
+        statements = []
+        def record_insert(_connection, _cursor, statement, _parameters, _context, _executemany):
+            if statement.lstrip().upper().startswith("INSERT INTO CLASS_REVIEWS"):
+                statements.append(statement)
+
+        event.listen(self.engine, "before_cursor_execute", record_insert)
+        try:
+            with patch("app.postgres_api._column_exists", return_value=False):
+                code, result = self.call(
+                    "PUT", f"/api/me/bookings/{booking_id}/review", "member", {"rating": 5, "comment": "Good"}
+                )
+        finally:
+            event.remove(self.engine, "before_cursor_execute", record_insert)
+
+        self.assertEqual(code, 200)
+        self.assertEqual(result["rating"], 5)
+        self.assertEqual(len(statements), 1)
+        self.assertNotIn("trainer_id", statements[0].casefold())
 
     def test_profile_update_rejects_another_users_identifier(self):
         with self.sessions() as db:

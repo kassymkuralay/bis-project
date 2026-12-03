@@ -6,6 +6,7 @@ import type { ReactNode } from "react";
 import { api, ApiError } from "./api";
 import type { AppNotification, Language, NotificationKind } from "./types";
 import { formatLocalizedDate } from "./dateFormat";
+import ActionIcon from "./ActionIcon";
 import "./notifications.css";
 
 const REFRESH_EVERY_MS = 60_000;
@@ -209,7 +210,7 @@ export default function NotificationsPanel(props: { token: string; language: Lan
     <section className="notifications-page" aria-labelledby="notifications-title">
       <div className="page-section-heading">
         <div>
-          <div className="section-kicker"><span>01</span> / {t.title}</div>
+          <div className="section-kicker">{t.title}</div>
           <h2 id="notifications-title">{t.title}<span className="heading-period">.</span></h2>
           <p>{t.intro}</p>
         </div>
@@ -220,7 +221,7 @@ export default function NotificationsPanel(props: { token: string; language: Lan
             </span>
             {unreadCount > 0 && (
               <button type="button" className="outline-button notifications-mark-all" onClick={() => void markAll()}>
-                {t.markAll}<span aria-hidden="true">✓</span>
+                {t.markAll}<ActionIcon name="check" />
               </button>
             )}
           </div>
@@ -352,7 +353,7 @@ export function NotificationToast(props: {
       <button type="button" className="notification-toast-body" onClick={() => { setToast(null); props.onOpen(); }}>
         <strong>{toast.kind === "other" ? toast.title || t.other : t[toast.kind]}{extra > 0 && <span className="notification-toast-more">+{extra}</span>}</strong>
         <span>{toast.class_title || toast.message || t.toastFallback}</span>
-        <small>{t.toastView} →</small>
+        <small>{t.toastView}<ActionIcon name="forward" /></small>
       </button>
       <button type="button" className="notification-toast-close" aria-label={t.toastClose} onClick={() => setToast(null)}>×</button>
       <span className="notification-toast-timer" aria-hidden="true" />

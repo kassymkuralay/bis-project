@@ -2,10 +2,11 @@ from contextlib import asynccontextmanager
 from datetime import datetime, timezone
 from typing import Annotated
 
-from fastapi import APIRouter, Depends, FastAPI, HTTPException, Query, status
+from fastapi import APIRouter, Depends, FastAPI, HTTPException, Query, Request, status
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import JSONResponse
 from sqlalchemy import case, delete, or_, select, text, update
-from sqlalchemy.exc import IntegrityError, SQLAlchemyError
+from sqlalchemy.exc import IntegrityError, OperationalError, SQLAlchemyError
 from sqlalchemy.orm import Session, joinedload
 
 from app import models
@@ -51,6 +52,17 @@ app = FastAPI(
     version="0.1.0",
     lifespan=lifespan,
 )
+
+
+@app.exception_handler(OperationalError)
+def database_operational_error_handler(_request: Request, _exc: OperationalError) -> JSONResponse:
+    """Return a safe retryable response when PostgreSQL drops a connection."""
+    return JSONResponse(
+        status_code=503,
+        content={"detail": "The database connection is temporarily unavailable. Please retry."},
+    )
+
+
 app.add_middleware(
     CORSMiddleware,
     allow_origins=CORS_ORIGINS,
@@ -78,8 +90,11 @@ def database_readiness_check(db: DbSession) -> dict[str, str]:
         # Bound the readiness query itself; the Render liveness probe uses
         # /api/health and therefore does not wait on database availability.
         if engine.dialect.name == "postgresql":
-            db.execute(text("SET LOCAL statement_timeout = '1000ms'"))
-        db.execute(text("SELECT 1"))
+            # set_config(..., true) applies only for the current transaction,
+            # and combines the timeout and readiness probe in one round trip.
+            db.execute(text("SELECT set_config('statement_timeout', '1000ms', true)"))
+        else:
+            db.execute(text("SELECT 1"))
     except SQLAlchemyError as exc:
         db.rollback()
         # Keep connection details and credentials out of public health output.

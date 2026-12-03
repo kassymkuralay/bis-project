@@ -4,6 +4,7 @@ import { api, ApiError } from "./api";
 import type { AdminFeedbackResult, FeedbackCategory, Language } from "./types";
 import type { messages } from "./i18n";
 import { formatLocalizedDate } from "./dateFormat";
+import ActionIcon from "./ActionIcon";
 
 type Translations = typeof messages.en;
 
@@ -93,14 +94,14 @@ export default function FeedbackPage(props: {
     <section className="feedback-page" aria-labelledby="feedback-page-title">
       <div className="page-section-heading">
         <div>
-          <div className="section-kicker"><span>06</span> / {props.t.support}</div>
+          <div className="section-kicker">{props.manager ? props.t.feedbackInboxTitle : props.t.support}</div>
           <h2 id="feedback-page-title">{props.manager ? props.t.feedbackInboxTitle : props.t.feedbackTitle}<span className="heading-period">.</span></h2>
-          <p>{props.t.feedbackIntro}</p>
+          <p>{props.manager ? props.t.feedbackInboxIntro : props.t.feedbackIntro}</p>
         </div>
       </div>
-      <form className="feedback-form profile-page-card" onSubmit={(event) => void submit(event)}>
-        {error && <div className="message message-error" role="alert" aria-live="assertive">{error}</div>}
-        {notice && <div className="message message-success" role="status" aria-live="polite">{notice}</div>}
+      {error && <div className="message message-error" role="alert" aria-live="assertive">{error}</div>}
+      {notice && <div className="message message-success" role="status" aria-live="polite">{notice}</div>}
+      {!props.manager && <form className="feedback-form profile-page-card" onSubmit={(event) => void submit(event)}>
         <label>{props.t.feedbackCategory}
           <select value={category} onChange={(event) => setCategory(event.target.value as FeedbackCategory)} disabled={busy}>
             <option value="class">{props.t.feedbackClass}</option>
@@ -117,11 +118,11 @@ export default function FeedbackPage(props: {
           <textarea required minLength={10} maxLength={5000} rows={6} value={message} onChange={(event) => setMessage(event.target.value)} disabled={busy} />
         </label>
         <button className="submit-button" type="submit" disabled={busy}>
-          {busy ? props.t.saving : props.t.feedbackSubmit}<span aria-hidden="true">↗</span>
+          {busy ? props.t.saving : props.t.feedbackSubmit}<ActionIcon name="open" />
         </button>
-      </form>
-      <section className="feedback-history" aria-labelledby="feedback-history-title">
-        <h3 id="feedback-history-title">{props.manager ? props.t.feedbackInboxTitle : props.t.feedbackMySubmissions}</h3>
+      </form>}
+      <section className="feedback-history" aria-labelledby={props.manager ? "feedback-page-title" : "feedback-history-title"}>
+        {!props.manager && <h3 id="feedback-history-title">{props.t.feedbackMySubmissions}</h3>}
         {loading ? <div className="dashboard-empty" role="status">{props.t.feedbackLoading}</div>
           : submissions.length === 0 ? <div className="dashboard-empty">{props.t.feedbackEmpty}</div>
             : <div className="feedback-history-list">{submissions.map((item) => {

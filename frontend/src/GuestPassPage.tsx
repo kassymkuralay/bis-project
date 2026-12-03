@@ -4,6 +4,7 @@ import { ApiError, api } from "./api";
 import type { GuestPass, Language, Role } from "./types";
 import type { messages } from "./i18n";
 import { formatLocalizedDate } from "./dateFormat";
+import ActionIcon from "./ActionIcon";
 
 type Translations = typeof messages.en;
 
@@ -80,7 +81,7 @@ export default function GuestPassPage(props: { token: string; role: Role; langua
 
   return <section className="guest-pass-page" aria-labelledby="guest-pass-title">
     <div className="page-section-heading">
-      <div><div className="section-kicker"><span>08</span> / {props.t.guestPassTitle}</div>
+      <div><div className="section-kicker">{props.t.guestPassTitle}</div>
         <h2 id="guest-pass-title">{props.t.guestPassTitle}<span className="heading-period">.</span></h2>
         <p>{manager ? props.t.guestPassStaffIntro : props.t.guestPassMemberIntro}</p>
       </div>
@@ -89,7 +90,7 @@ export default function GuestPassPage(props: { token: string; role: Role; langua
     {notice && <div className="message message-success" role="status" aria-live="polite">{notice}</div>}
     {manager ? <form className="profile-page-card guest-pass-redeem-form" onSubmit={(event) => void redeem(event)}>
       <label>{props.t.guestPassCode}<input required minLength={8} maxLength={64} autoComplete="off" value={code} onChange={(event) => setCode(event.target.value)} disabled={busy} /></label>
-      <button className="submit-button" type="submit" disabled={busy}>{busy ? props.t.loading : props.t.guestPassRedeem}<span aria-hidden="true">↗</span></button>
+      <button className="submit-button" type="submit" disabled={busy}>{busy ? props.t.loading : props.t.guestPassRedeem}<ActionIcon name="open" /></button>
     </form> : <>
       <article className="profile-page-card guest-pass-create-card">
         <div><strong>{props.t.guestPassCreateTitle}</strong><p>{props.t.guestPassSecurityNote}</p></div>

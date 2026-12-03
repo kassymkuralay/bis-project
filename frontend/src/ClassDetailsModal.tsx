@@ -6,6 +6,9 @@ import { formatLocalizedDate } from "./dateFormat";
 import { almatyDateKey } from "./dateFormat";
 import { canCancelBooking } from "./bookingRules";
 import { membershipCoversClassDate } from "./membershipDates";
+import ClassArtwork from "./ClassArtwork";
+import { localizedClassType } from "./classTypeLabels";
+import ActionIcon from "./ActionIcon";
 
 type Translations = typeof messages.en;
 
@@ -134,6 +137,7 @@ export default function ClassDetailsModal(props: {
           </div>
           <button className="close-button" type="button" onClick={props.onClose} aria-label={t.close}>×</button>
         </div>
+        <ClassArtwork className="class-details-artwork" classType={gymClass.class_type} title={gymClass.title} />
         {props.loading && <div className="class-details-loading" role="status" aria-live="polite">{t.loading}</div>}
         {props.error && <div className="message message-error" role="alert">{props.error}<button type="button" className="text-button" onClick={props.onRetry}>{t.retry}</button></div>}
       {props.booked ? <div className="class-booking-context is-confirmed" role="status">{t.statusBooked} · {t.alreadyBookedMessage}</div>
@@ -156,7 +160,7 @@ export default function ClassDetailsModal(props: {
           <div><dt>{t.availableSeats}</dt><dd>{gymClass.remaining_capacity} / {gymClass.capacity}</dd></div>
           {gymClass.difficulty_level?.trim() && <div><dt>{t.classDifficulty}</dt><dd>{gymClass.difficulty_level}</dd></div>}
           <div><dt>{t.price}</dt><dd>{priceText}</dd></div>
-          {gymClass.class_type?.trim() && <div><dt>{t.classType}</dt><dd>{gymClass.class_type}</dd></div>}
+          {gymClass.class_type?.trim() && <div><dt>{t.classType}</dt><dd>{localizedClassType(gymClass.class_type, language)}</dd></div>}
           {gymClass.description?.trim() && <div className="class-details-description"><dt>{t.description}</dt><dd>{gymClass.description}</dd></div>}
           {gymClass.what_to_bring?.trim() && <div className="class-details-description"><dt>{t.whatToBring}</dt><dd>{gymClass.what_to_bring}</dd></div>}
           {gymClass.class_rules?.trim() && <div className="class-details-description"><dt>{t.classRules}</dt><dd>{gymClass.class_rules}</dd></div>}
@@ -183,7 +187,7 @@ export default function ClassDetailsModal(props: {
             className={`book-button ${props.booked ? "is-booked" : ""}`}
             onClick={continueBooking}
             disabled={props.loading || props.busy || (full && !props.booked) || (props.booked && !canCancel) || (!props.booked && (!priceKnown || classStarted))}
-          >{confirmingAction === "book" ? t.confirmBooking : confirmingAction === "cancel" ? t.confirmCancellation : props.booked && !canCancel ? t.cancellationUnavailableAfterStart : props.booked ? t.cancel : classStarted ? t.classAlreadyStarted : !props.user ? t.signInToBook : selectedMembership || amount === 0 ? t.book : t.continueToPayment}<span aria-hidden="true">{props.booked ? "×" : "↗"}</span></button>}
+          >{confirmingAction === "book" ? t.confirmBooking : confirmingAction === "cancel" ? t.confirmCancellation : props.booked && !canCancel ? t.cancellationUnavailableAfterStart : props.booked ? t.cancel : classStarted ? t.classAlreadyStarted : !props.user ? t.signInToBook : selectedMembership || amount === 0 ? t.book : t.continueToPayment}{props.booked ? <span aria-hidden="true">×</span> : <ActionIcon name="open" />}</button>}
           {props.booked && !canCancel && <p className="class-booking-context is-unavailable" role="status">{t.cancellationUnavailableAfterStart}</p>}
           <button type="button" className="outline-button" onClick={props.onClose}>{t.close}</button>
         </div>

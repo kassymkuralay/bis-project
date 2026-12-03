@@ -6,6 +6,7 @@ import "./promotions.css";
 import type { GymClass, Language, PaymentChoice, SavedPaymentMethod, User } from "./types";
 import type { messages } from "./i18n";
 import { formatLocalizedDate } from "./dateFormat";
+import ActionIcon from "./ActionIcon";
 import { isVisaPaymentMethod, savedPaymentMethodLabel } from "./paymentMethodLabels";
 import { paymentErrorMessage } from "./paymentErrors";
 import PaymentReceipt from "./PaymentReceipt";
@@ -137,7 +138,7 @@ export default function CheckoutPage(props: {
           <h2 id="checkout-title">{props.t.checkoutTitle}<span className="heading-period">.</span></h2>
           <p>{props.t.checkoutIntro}</p>
         </div>
-        <button className="text-button checkout-back" type="button" onClick={props.onBack}>← {props.t.backToClass}</button>
+        <button className="text-button checkout-back" type="button" onClick={props.onBack}><ActionIcon name="back" />{props.t.backToClass}</button>
       </div>
 
       {!props.user && <div className="message message-error" role="alert">{props.t.loginRequired}<button className="outline-button" type="button" onClick={props.onSignIn}>{props.t.login}</button></div>}

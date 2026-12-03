@@ -54,6 +54,8 @@ export interface Trainer {
   email?: string | null;
   phone?: string | null;
   created_at?: string | null;
+  average_rating?: number | null;
+  review_count?: number;
 }
 
 export interface TrainerDraft {

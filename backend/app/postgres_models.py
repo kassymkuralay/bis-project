@@ -234,6 +234,12 @@ class PgClassAttendance(PostgresBase):
     booking_id: Mapped[int] = mapped_column(
         ForeignKey("bookings.booking_id", ondelete="CASCADE"), primary_key=True
     )
+    # Nullable class-trainer snapshot captured when attendance is recorded.
+    # Legacy attendance remains NULL because current class assignments cannot
+    # prove which trainer led a past session.
+    trainer_id: Mapped[int | None] = mapped_column(
+        ForeignKey("trainers.trainer_id", ondelete="SET NULL"), nullable=True
+    )
     status: Mapped[str] = mapped_column(String(20), server_default=text("'not_checked_in'"))
     failed_attempts: Mapped[int] = mapped_column(Integer, server_default=text("0"))
     locked_until: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
@@ -444,6 +450,12 @@ class PgClassReview(PostgresBase):
     booking_id: Mapped[int] = mapped_column(ForeignKey("bookings.booking_id", ondelete="RESTRICT"))
     member_id: Mapped[int] = mapped_column(ForeignKey("members.member_id", ondelete="RESTRICT"))
     class_id: Mapped[int] = mapped_column(ForeignKey("classes.class_id", ondelete="RESTRICT"))
+    # Nullable snapshot added by week17_trainer_review_ratings.sql. Historical
+    # reviews remain NULL because the original schema cannot prove which
+    # trainer was assigned when they were written.
+    trainer_id: Mapped[int | None] = mapped_column(
+        ForeignKey("trainers.trainer_id", ondelete="SET NULL"), nullable=True
+    )
     rating: Mapped[int] = mapped_column(Integer)
     comment: Mapped[str] = mapped_column(Text, server_default=text("''"))
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())

@@ -339,6 +339,8 @@ class TrainerOut(BaseModel):
     email: str | None = None
     phone: str | None = None
     created_at: datetime | None = None
+    average_rating: float | None = None
+    review_count: int = 0
 
 
 class TokenOut(BaseModel):

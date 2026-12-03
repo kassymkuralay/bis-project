@@ -17,16 +17,19 @@ import calendar
 from datetime import date, datetime, timedelta, timezone
 from decimal import Decimal, ROUND_HALF_UP
 from email.message import EmailMessage
+from threading import RLock
+from time import monotonic
 from typing import Annotated, Any, Literal
 from uuid import uuid4
+from weakref import WeakKeyDictionary
 
 from fastapi import APIRouter, Body, Depends, HTTPException, Query, Request, status
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from pydantic import BaseModel, Field, ValidationError
-from sqlalchemy import case, delete, func, or_, select, update
-from sqlalchemy.exc import IntegrityError
+from sqlalchemy import bindparam, case, delete, func, literal, or_, select, text, update
+from sqlalchemy.exc import IntegrityError, NoSuchTableError
 from sqlalchemy import inspect
-from sqlalchemy.orm import Session, joinedload, selectinload
+from sqlalchemy.orm import Session, joinedload, load_only, selectinload
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.dialects.sqlite import insert as sqlite_insert
 from starlette.concurrency import run_in_threadpool
@@ -146,6 +149,15 @@ from app.config import (
 from app.security import create_access_token, hash_password, verify_password
 
 router = APIRouter(tags=["PostgreSQL compatibility"])
+
+# Optional feature tables change only through reviewed migrations and process
+# restarts. Cache their presence briefly to avoid a schema-inspection roundtrip
+# on every schedule request; the short TTL still discovers manually applied
+# migrations without requiring a deployment.
+_TABLE_PRESENCE_TTL_SECONDS = 30.0
+_TABLE_PRESENCE_LOCK = RLock()
+_TABLE_PRESENCE_CACHE: WeakKeyDictionary[Any, tuple[float, dict[str, bool]]] = WeakKeyDictionary()
+_COLUMN_PRESENCE_CACHE: WeakKeyDictionary[Any, tuple[float, dict[tuple[str, str], bool]]] = WeakKeyDictionary()
 bearer = HTTPBearer(auto_error=False)
 
 ACTIVE_BOOKING_VALUES = ("booked", "confirmed", "active", "reserved")
@@ -264,11 +276,96 @@ def _normal_role(value: str) -> str:
 
 def _table_exists(db: Session, table_name: str) -> bool:
     schema = "public" if db.get_bind().dialect.name == "postgresql" else None
-    cache = db.info.setdefault("_table_exists_cache", {})
-    key = (schema, table_name)
-    if key not in cache:
-        cache[key] = inspect(db.get_bind()).has_table(table_name, schema=schema)
-    return cache[key]
+    return _tables_exist(db, table_name, schema=schema)[table_name]
+
+
+def _tables_exist(db: Session, *table_names: str, schema: str | None = None) -> dict[str, bool]:
+    """Check several optional tables in one catalog query and briefly cache results."""
+    if not table_names:
+        return {}
+    bind = db.get_bind()
+    dialect = bind.dialect.name
+    resolved_schema = schema if schema is not None else ("public" if dialect == "postgresql" else None)
+    session_cache = db.info.setdefault("_table_exists_cache", {})
+    keys = {name: (resolved_schema, name) for name in table_names}
+    missing = [name for name, key in keys.items() if key not in session_cache]
+
+    if missing:
+        with _TABLE_PRESENCE_LOCK:
+            cached_entry = _TABLE_PRESENCE_CACHE.get(bind)
+            now = monotonic()
+            cached = (
+                cached_entry[1].copy()
+                if cached_entry and cached_entry[0] > now
+                else {}
+            )
+            unknown = [name for name in missing if name not in cached]
+            if unknown:
+                if dialect == "postgresql" and resolved_schema is not None:
+                    catalog_query = text(
+                        "SELECT table_name FROM information_schema.tables "
+                        "WHERE table_schema = :schema AND table_name IN :names"
+                    ).bindparams(bindparam("names", expanding=True))
+                    found = set(db.scalars(catalog_query, {"schema": resolved_schema, "names": unknown}).all())
+                elif dialect == "sqlite":
+                    catalog_query = text(
+                        "SELECT name FROM sqlite_master WHERE type = 'table' AND name IN :names"
+                    ).bindparams(bindparam("names", expanding=True))
+                    found = set(db.scalars(catalog_query, {"names": unknown}).all())
+                else:
+                    found = {
+                        name for name in unknown
+                        if inspect(bind).has_table(name, schema=resolved_schema)
+                    }
+                cached.update({name: name in found for name in unknown})
+                _TABLE_PRESENCE_CACHE[bind] = (now + _TABLE_PRESENCE_TTL_SECONDS, cached)
+            for name in missing:
+                session_cache[keys[name]] = cached[name]
+
+    return {name: bool(session_cache[keys[name]]) for name in table_names}
+
+
+def _column_exists(db: Session, table_name: str, column_name: str) -> bool:
+    """Check a migration-added column without making old-schema reads fail."""
+    key = (table_name, column_name)
+    session_cache = db.info.setdefault("_column_exists_cache", {})
+    if key in session_cache:
+        return bool(session_cache[key])
+    bind = db.get_bind()
+    dialect = bind.dialect.name
+    with _TABLE_PRESENCE_LOCK:
+        cached_entry = _COLUMN_PRESENCE_CACHE.get(bind)
+        now = monotonic()
+        cached = (
+            cached_entry[1].copy()
+            if cached_entry and cached_entry[0] > now
+            else {}
+        )
+        if key not in cached:
+            if dialect == "postgresql":
+                statement = text(
+                    "SELECT 1 FROM information_schema.columns "
+                    "WHERE table_schema = 'public' AND table_name = :table_name "
+                    "AND column_name = :column_name LIMIT 1"
+                )
+                present = db.scalar(statement, {"table_name": table_name, "column_name": column_name}) is not None
+            elif dialect == "sqlite":
+                try:
+                    present = any(item["name"] == column_name for item in inspect(bind).get_columns(table_name))
+                except NoSuchTableError:
+                    present = False
+            else:
+                try:
+                    present = any(
+                        item["name"] == column_name
+                        for item in inspect(bind).get_columns(table_name, schema="public" if dialect == "postgresql" else None)
+                    )
+                except NoSuchTableError:
+                    present = False
+            cached[key] = present
+            _COLUMN_PRESENCE_CACHE[bind] = (now + _TABLE_PRESENCE_TTL_SECONDS, cached)
+        session_cache[key] = cached[key]
+    return bool(session_cache[key])
 
 
 def _require_table(db: Session, table_name: str) -> None:
@@ -1126,7 +1223,12 @@ def _record_booking_event(db: Session, booking: PgBooking, status_value: str) ->
             ))
 
 
-def _trainer_out(item: PgTrainer) -> TrainerOut:
+def _trainer_out(
+    item: PgTrainer,
+    *,
+    average_rating: float | None = None,
+    review_count: int = 0,
+) -> TrainerOut:
     return TrainerOut(
         id=item.id,
         full_name=item.full_name,
@@ -1136,6 +1238,8 @@ def _trainer_out(item: PgTrainer) -> TrainerOut:
         email=item.email,
         phone=item.phone,
         created_at=_utc(item.created_at),
+        average_rating=average_rating,
+        review_count=review_count,
     )
 
 
@@ -1690,6 +1794,7 @@ def deactivate_account(
 def submit_feedback(
     payload: FeedbackCreate, db: DbSession, user: PgCurrentUser
 ) -> FeedbackOut:
+    _member_required(db, user)
     _require_table(db, "feedback")
     item = PgFeedback(
         user_id=user.id,
@@ -1713,6 +1818,7 @@ def submit_feedback(
 
 @router.get("/api/feedback/me", response_model=list[FeedbackOut])
 def my_feedback(db: DbSession, user: PgCurrentUser) -> list[FeedbackOut]:
+    _member_required(db, user)
     _require_table(db, "feedback")
     items = db.scalars(
         select(PgFeedback)
@@ -1734,8 +1840,8 @@ def my_feedback(db: DbSession, user: PgCurrentUser) -> list[FeedbackOut]:
 
 
 @router.get("/api/admin/feedback", response_model=list[AdminFeedbackOut])
-def admin_feedback(db: DbSession, _manager: PgManagers) -> list[AdminFeedbackOut]:
-    """Let staff and admins triage submitted feedback without exposing it publicly."""
+def admin_feedback(db: DbSession, _admin: PgAdmins) -> list[AdminFeedbackOut]:
+    """Keep the private feedback inbox and member contact details Admin-only."""
     _require_table(db, "feedback")
     items = db.scalars(
         select(PgFeedback)
@@ -1767,7 +1873,7 @@ def update_feedback_status(
     feedback_id: int,
     payload: FeedbackStatusUpdate,
     db: DbSession,
-    _manager: PgManagers,
+    _admin: PgAdmins,
 ) -> AdminFeedbackOut:
     _require_table(db, "feedback")
     item = db.scalar(
@@ -1801,6 +1907,103 @@ def logout(payload: Annotated[dict, Depends(read_token)], db: DbSession) -> None
         db.commit()
 
 
+def _class_schedule_statement(db: Session):
+    """Build one class projection with batched capacity, details and rating data."""
+    tables = _tables_exist(
+        db, "class_details", "branches", "class_booking_holds", "class_reviews"
+    )
+    active_counts = (
+        select(
+            PgBooking.gym_class_id.label("class_id"),
+            func.count(PgBooking.id).label("active_count"),
+        )
+        .where(_active_expression())
+        .group_by(PgBooking.gym_class_id)
+        .subquery()
+    )
+
+    columns: list[Any] = [
+        PgClass,
+        func.coalesce(active_counts.c.active_count, 0).label("active_booking_count"),
+    ]
+    statement = (
+        select(*columns)
+        .select_from(PgClass)
+        .options(joinedload(PgClass.trainer_record))
+        .outerjoin(active_counts, active_counts.c.class_id == PgClass.id)
+    )
+
+    if tables["class_booking_holds"]:
+        now = datetime.now(timezone.utc)
+        pending_counts = (
+            select(
+                PgClassBookingHold.class_id.label("class_id"),
+                func.count(PgClassBookingHold.id).label("pending_count"),
+            )
+            .where(
+                PgClassBookingHold.status == "pending",
+                PgClassBookingHold.expires_at > now,
+            )
+            .group_by(PgClassBookingHold.class_id)
+            .subquery()
+        )
+        pending_count_column = func.coalesce(pending_counts.c.pending_count, 0).label("pending_hold_count")
+        statement = statement.add_columns(pending_count_column).outerjoin(
+            pending_counts, pending_counts.c.class_id == PgClass.id
+        )
+    else:
+        statement = statement.add_columns(literal(0).label("pending_hold_count"))
+
+    details_available = tables["class_details"]
+    branches_available = details_available and tables["branches"]
+    if details_available:
+        statement = statement.outerjoin(PgClassDetails, PgClassDetails.class_id == PgClass.id)
+        statement = statement.add_columns(PgClassDetails)
+    else:
+        statement = statement.add_columns(literal(None).label("class_details"))
+
+    if branches_available:
+        statement = statement.outerjoin(PgBranch, PgBranch.id == PgClassDetails.branch_id)
+        statement = statement.add_columns(PgBranch)
+    else:
+        statement = statement.add_columns(literal(None).label("branch"))
+
+    if tables["class_reviews"]:
+        review_summaries = (
+            select(
+                PgClassReview.class_id.label("class_id"),
+                func.avg(PgClassReview.rating).label("average_rating"),
+                func.count(PgClassReview.id).label("review_count"),
+            )
+            .group_by(PgClassReview.class_id)
+            .subquery()
+        )
+        statement = statement.outerjoin(
+            review_summaries, review_summaries.c.class_id == PgClass.id
+        ).add_columns(
+            review_summaries.c.average_rating,
+            func.coalesce(review_summaries.c.review_count, 0).label("review_count"),
+        )
+    else:
+        statement = statement.add_columns(
+            literal(None).label("average_rating"),
+            literal(0).label("review_count"),
+        )
+
+    return statement, tables
+
+
+def _class_from_schedule_row(row) -> PgClass:
+    item, active_count, pending_count, details, branch, average, review_count = row
+    setattr(item, "_active_booking_count", int(active_count or 0))
+    setattr(item, "pending_hold_count", int(pending_count or 0))
+    setattr(item, "_expansion_details", details)
+    setattr(item, "_expansion_branch", branch)
+    setattr(item, "_average_rating", float(average) if average is not None else None)
+    setattr(item, "_review_count", int(review_count or 0))
+    return item
+
+
 @router.get("/api/classes", response_model=list[GymClassOut])
 def list_classes(
     db: DbSession,
@@ -1811,12 +2014,12 @@ def list_classes(
     class_type: str | None = Query(default=None, max_length=100),
     sort: Literal["asc", "desc"] = "asc",
 ) -> list[GymClassOut]:
-    statement = select(PgClass)
+    statement, tables = _class_schedule_statement(db)
     cleaned = search.strip()
     if cleaned:
         pattern = f"%{cleaned}%"
-        statement = statement.outerjoin(PgClass.trainer_record).where(
-            or_(PgClass.title.ilike(pattern), PgTrainer.full_name.ilike(pattern))
+        statement = statement.where(
+            or_(PgClass.title.ilike(pattern), PgClass.trainer_record.has(PgTrainer.full_name.ilike(pattern)))
         )
     if starts_on is not None:
         starts_at_utc, next_day_utc = application_day_utc_bounds(starts_on)
@@ -1827,16 +2030,15 @@ def list_classes(
     if trainer_id is not None:
         statement = statement.where(PgClass.trainer_id == trainer_id)
     if branch_id is not None or (class_type and class_type.strip()):
-        _require_table(db, "class_details")
-        statement = statement.join(PgClassDetails, PgClassDetails.class_id == PgClass.id)
+        if not tables["class_details"]:
+            _require_table(db, "class_details")
         if branch_id is not None:
             statement = statement.where(PgClassDetails.branch_id == branch_id)
         if class_type and class_type.strip():
             statement = statement.where(func.lower(PgClassDetails.class_type) == class_type.strip().casefold())
     start_order = PgClass.starts_at.desc() if sort == "desc" else PgClass.starts_at.asc()
-    classes = _attach_class_details(db, list(db.scalars(statement.order_by(start_order, PgClass.id)).unique().all()))
-    _attach_class_review_summaries(db, classes)
-    return [_class_out(item) for item in classes]
+    rows = db.execute(statement.order_by(start_order, PgClass.id)).unique().all()
+    return [_class_out(_class_from_schedule_row(row)) for row in rows]
 
 
 @router.get("/api/search")
@@ -1890,11 +2092,11 @@ def _load_class(db: Session, class_id: int, *, lock: bool = False) -> PgClass | 
 
 @router.get("/api/classes/{class_id}", response_model=GymClassOut)
 def get_class_details(class_id: int, db: DbSession) -> GymClassOut:
-    item = _load_class(db, class_id)
-    if item is None:
+    statement, _tables = _class_schedule_statement(db)
+    row = db.execute(statement.where(PgClass.id == class_id)).unique().first()
+    if row is None:
         raise HTTPException(status_code=404, detail="This class could not be found.")
-    _attach_class_review_summaries(db, [item])
-    return _class_out(item)
+    return _class_out(_class_from_schedule_row(row))
 
 
 def _pending_hold_count(db: Session, class_id: int) -> int:
@@ -2444,7 +2646,9 @@ def trainer_dashboard(
     attendance_by_booking = {
         item.booking_id: item
         for item in db.scalars(
-            select(PgClassAttendance).where(PgClassAttendance.booking_id.in_(booking_ids))
+            select(PgClassAttendance)
+            .options(_attendance_load_options())
+            .where(PgClassAttendance.booking_id.in_(booking_ids))
         ).all()
     } if booking_ids else {}
     upcoming: list[TrainerClassSessionOut] = []
@@ -2547,13 +2751,35 @@ def mark_attendance(
     if not booking.is_active:
         raise HTTPException(status_code=409, detail="Only a confirmed booking can be checked in.")
     now = datetime.now(timezone.utc)
-    starts_at, _, _ = _checkin_window(gym_class, now)
+    starts_at, _, in_window = _checkin_window(gym_class, now)
     if now < starts_at - timedelta(minutes=15):
         raise HTTPException(status_code=409, detail="Attendance can be marked from 15 minutes before class start.")
-    attendance = db.get(PgClassAttendance, booking.id, with_for_update=True)
+    attendance = db.get(
+        PgClassAttendance,
+        booking.id,
+        with_for_update=True,
+        options=[_attendance_load_options()],
+    )
     if attendance is None:
-        attendance = PgClassAttendance(booking_id=booking.id, status="not_checked_in", failed_attempts=0)
-        db.add(attendance)
+        attendance = _insert_class_attendance(
+            db,
+            booking_id=booking.id,
+            status=payload.status,
+            failed_attempts=0,
+            locked_until=None,
+            checked_in_at=now if payload.status == "attended" else None,
+            updated_at=now,
+            trainer_snapshot=(gym_class.trainer_id if payload.status == "attended" and in_window else None),
+        )
+    elif (
+        payload.status == "attended"
+        and in_window
+        and attendance.status != "attended"
+    ):
+        # Capture only at the transition into attendance. A legacy row that is
+        # already attended but has no trainer snapshot must stay unattributed;
+        # today's class assignment cannot prove who led that earlier session.
+        _capture_attendance_trainer(db, booking.id, gym_class.trainer_id)
     if payload.status == "attended":
         if attendance.status != "attended":
             attendance.checked_in_at = now
@@ -2596,7 +2822,11 @@ def my_attendance(
     output: list[MemberAttendanceOut] = []
     for booking in rows:
         gym_class = booking.gym_class
-        attendance = db.get(PgClassAttendance, booking.id)
+        attendance = db.get(
+            PgClassAttendance,
+            booking.id,
+            options=[_attendance_load_options()],
+        )
         starts_at = _utc(gym_class.starts_at)
         if starts_at is None:
             continue
@@ -2650,16 +2880,31 @@ def member_checkin(
     code_row = db.get(PgClassCheckinCode, gym_class.id, with_for_update=True)
     if code_row is None:
         raise HTTPException(status_code=409, detail="The Trainer has not made the check-in code available yet.")
-    attendance = db.get(PgClassAttendance, booking.id, with_for_update=True)
+    attendance = db.get(
+        PgClassAttendance,
+        booking.id,
+        with_for_update=True,
+        options=[_attendance_load_options()],
+    )
     if attendance is not None and attendance.status == "attended":
         raise HTTPException(status_code=409, detail="This booking has already been checked in.")
-    if attendance is None:
-        attendance = PgClassAttendance(booking_id=booking.id, status="not_checked_in", failed_attempts=0)
-        db.add(attendance)
-        db.flush()
-    if attendance.failed_attempts >= 5 or (attendance.locked_until and attendance.locked_until >= now):
+    if attendance is not None and (
+        attendance.failed_attempts >= 5 or (attendance.locked_until and attendance.locked_until >= now)
+    ):
         raise HTTPException(status_code=429, detail="Too many incorrect codes. Check-in is locked for this class.")
     if not hmac.compare_digest(code_row.code, payload.code):
+        if attendance is None:
+            _insert_class_attendance(
+                db,
+                booking_id=booking.id,
+                status="not_checked_in",
+                failed_attempts=1,
+                locked_until=None,
+                checked_in_at=None,
+                updated_at=now,
+            )
+            db.commit()
+            raise HTTPException(status_code=422, detail="The check-in code is incorrect.")
         attendance.failed_attempts += 1
         if attendance.failed_attempts >= 5:
             attendance.locked_until = expires_at
@@ -2670,10 +2915,23 @@ def member_checkin(
             status_code=429 if attempts_exceeded else 422,
             detail="Too many incorrect codes. Check-in is locked for this class." if attempts_exceeded else "The check-in code is incorrect.",
         )
-    attendance.status = "attended"
-    attendance.checked_in_at = now
-    attendance.updated_at = now
-    attendance.locked_until = None
+    if attendance is None:
+        _insert_class_attendance(
+            db,
+            booking_id=booking.id,
+            status="attended",
+            failed_attempts=0,
+            locked_until=None,
+            checked_in_at=now,
+            updated_at=now,
+            trainer_snapshot=gym_class.trainer_id,
+        )
+    else:
+        attendance.status = "attended"
+        attendance.checked_in_at = now
+        attendance.updated_at = now
+        attendance.locked_until = None
+        _capture_attendance_trainer(db, booking.id, gym_class.trainer_id)
     db.commit()
     return AttendanceCheckInOut(booking_id=booking.id, status="attended", checked_in_at=now)
 
@@ -2863,6 +3121,74 @@ def _class_review_out(item: PgClassReview) -> ClassReviewOut:
     )
 
 
+def _class_review_load_options():
+    # Keep reads compatible until the additive trainer-rating column is
+    # applied: selecting the ORM entity wholesale would request that column
+    # from older schemas even for endpoints that do not need it.
+    return load_only(
+        PgClassReview.id,
+        PgClassReview.booking_id,
+        PgClassReview.member_id,
+        PgClassReview.class_id,
+        PgClassReview.rating,
+        PgClassReview.comment,
+        PgClassReview.created_at,
+        PgClassReview.updated_at,
+    )
+
+
+def _attendance_load_options():
+    """Select only stable columns until the optional trainer snapshot migration exists."""
+    return load_only(
+        PgClassAttendance.booking_id,
+        PgClassAttendance.status,
+        PgClassAttendance.failed_attempts,
+        PgClassAttendance.locked_until,
+        PgClassAttendance.checked_in_at,
+        PgClassAttendance.updated_at,
+    )
+
+
+def _insert_class_attendance(
+    db: Session,
+    *,
+    booking_id: int,
+    status: str,
+    failed_attempts: int,
+    locked_until: datetime | None,
+    checked_in_at: datetime | None,
+    updated_at: datetime,
+    trainer_snapshot: int | None = None,
+) -> PgClassAttendance:
+    values: dict[str, Any] = {
+        "booking_id": booking_id,
+        "status": status,
+        "failed_attempts": failed_attempts,
+        "locked_until": locked_until,
+        "checked_in_at": checked_in_at,
+        "updated_at": updated_at,
+    }
+    if _column_exists(db, "class_attendance", "trainer_id"):
+        values["trainer_id"] = trainer_snapshot
+    db.execute(PgClassAttendance.__table__.insert().values(**values))
+    return PgClassAttendance(**values)
+
+
+def _capture_attendance_trainer(db: Session, booking_id: int, trainer_id: int | None) -> None:
+    """Capture the session's assigned trainer once, without backfilling history."""
+    if trainer_id is None or not _column_exists(db, "class_attendance", "trainer_id"):
+        return
+    attendance_table = PgClassAttendance.__table__
+    db.execute(
+        update(attendance_table)
+        .where(
+            attendance_table.c.booking_id == booking_id,
+            attendance_table.c.trainer_id.is_(None),
+        )
+        .values(trainer_id=trainer_id)
+    )
+
+
 @router.get("/api/classes/{class_id}/reviews", response_model=list[ClassReviewOut])
 def class_reviews(class_id: int, db: DbSession) -> list[ClassReviewOut]:
     _require_table(db, "class_reviews")
@@ -2870,6 +3196,7 @@ def class_reviews(class_id: int, db: DbSession) -> list[ClassReviewOut]:
         raise HTTPException(status_code=404, detail="This class could not be found.")
     items = db.scalars(
         select(PgClassReview)
+        .options(_class_review_load_options())
         .where(PgClassReview.class_id == class_id)
         .order_by(PgClassReview.created_at.desc(), PgClassReview.id.desc())
         .limit(100)
@@ -2907,7 +3234,9 @@ def reviewable_classes(db: DbSession, user: PgCurrentUser) -> list[ReviewableCla
     _attach_class_details(db, list(classes_by_id.values()))
     booking_ids = [item.id for item in rows]
     reviews = db.scalars(
-        select(PgClassReview).where(PgClassReview.booking_id.in_(booking_ids))
+        select(PgClassReview)
+        .options(_class_review_load_options())
+        .where(PgClassReview.booking_id.in_(booking_ids))
     ).all() if booking_ids else []
     review_by_booking = {item.booking_id: item for item in reviews}
     return [
@@ -2944,23 +3273,43 @@ def save_class_review(
         or gym_class.ends_at >= _naive_utc(now)
     ):
         raise HTTPException(status_code=409, detail="A class can be reviewed after it has finished.")
-    attendance = db.get(PgClassAttendance, booking.id)
+    attendance = db.get(
+        PgClassAttendance,
+        booking.id,
+        options=[_attendance_load_options()],
+    )
     if attendance is None or attendance.status != "attended":
         raise HTTPException(status_code=403, detail="Only members who attended this class can leave a review.")
     item = db.scalar(
-        select(PgClassReview).where(PgClassReview.booking_id == booking.id).with_for_update()
+        select(PgClassReview)
+        .options(_class_review_load_options())
+        .where(PgClassReview.booking_id == booking.id)
+        .with_for_update()
     )
     if item is None:
-        item = PgClassReview(
-            booking_id=booking.id,
-            member_id=member.id,
-            class_id=gym_class.id,
-            rating=payload.rating,
-            comment=payload.comment,
-            created_at=now,
-            updated_at=now,
-        )
-        db.add(item)
+        values = {
+            "booking_id": booking.id,
+            "member_id": member.id,
+            "class_id": gym_class.id,
+            "rating": payload.rating,
+            "comment": payload.comment,
+            "created_at": now,
+            "updated_at": now,
+        }
+        trainer_snapshot = None
+        if (
+            _column_exists(db, "class_reviews", "trainer_id")
+            and _column_exists(db, "class_attendance", "trainer_id")
+        ):
+            trainer_snapshot = db.scalar(
+                select(PgClassAttendance.__table__.c.trainer_id).where(
+                    PgClassAttendance.__table__.c.booking_id == booking.id
+                )
+            )
+        if trainer_snapshot is not None:
+            values["trainer_id"] = trainer_snapshot
+        inserted = db.execute(PgClassReview.__table__.insert().values(**values))
+        item = PgClassReview(id=inserted.inserted_primary_key[0], **values)
     else:
         if item.member_id != member.id:
             raise HTTPException(status_code=403, detail="You cannot edit another member's review.")
@@ -2968,7 +3317,6 @@ def save_class_review(
         item.comment = payload.comment
         item.updated_at = now
     db.commit()
-    db.refresh(item)
     return _class_review_out(item)
 
 
@@ -3543,11 +3891,43 @@ def cancel_scheduled_membership_change(membership_id: int, db: DbSession, user: 
 
 @router.get("/api/trainers", response_model=list[TrainerOut])
 def list_trainers(db: DbSession, search: str = Query(default="", max_length=100)) -> list[TrainerOut]:
-    statement = select(PgTrainer)
+    has_snapshot_column = _column_exists(db, "class_reviews", "trainer_id")
+    filters = []
     if search.strip():
         pattern = f"%{search.strip()}%"
-        statement = statement.where(or_(PgTrainer.full_name.ilike(pattern), PgTrainer.specialization.ilike(pattern)))
-    return [_trainer_out(item) for item in db.scalars(statement.order_by(PgTrainer.full_name, PgTrainer.id)).all()]
+        filters.append(or_(PgTrainer.full_name.ilike(pattern), PgTrainer.specialization.ilike(pattern)))
+    statement = select(PgTrainer).where(*filters)
+    if not has_snapshot_column:
+        return [_trainer_out(item) for item in db.scalars(statement.order_by(PgTrainer.full_name, PgTrainer.id)).all()]
+
+    review_summaries = (
+        select(
+            PgClassReview.trainer_id.label("trainer_id"),
+            func.avg(PgClassReview.rating).label("average_rating"),
+            func.count(PgClassReview.id).label("review_count"),
+        )
+        .where(PgClassReview.trainer_id.is_not(None))
+        .group_by(PgClassReview.trainer_id)
+        .subquery()
+    )
+    rows = db.execute(
+        select(
+            PgTrainer,
+            review_summaries.c.average_rating,
+            func.coalesce(review_summaries.c.review_count, 0),
+        )
+        .outerjoin(review_summaries, review_summaries.c.trainer_id == PgTrainer.id)
+        .where(*filters)
+        .order_by(PgTrainer.full_name, PgTrainer.id)
+    ).all()
+    return [
+        _trainer_out(
+            trainer,
+            average_rating=float(average) if average is not None else None,
+            review_count=int(count or 0),
+        )
+        for trainer, average, count in rows
+    ]
 
 
 @router.post("/api/trainers", response_model=TrainerOut, status_code=201)

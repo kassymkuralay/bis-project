@@ -33,10 +33,11 @@ test("Staff can manage classes but cannot open Member-only pages", () => {
   for (const page of ["bookings", "payments", "reviews", "checkout", "users", "adminBookings", "adminPayments"]) {
     assert.equal(canAccessPageForRole("staff", page), false, page);
   }
+  assert.equal(canAccessPageForRole("staff", "support"), false, "private member feedback is not a Staff page");
 });
 
 test("Admin can open management pages but Member-only payment and booking pages remain scoped", () => {
-  for (const page of ["users", "manageClasses", "attendance", "adminBookings", "adminPayments", "memberships"]) {
+  for (const page of ["users", "manageClasses", "attendance", "adminBookings", "adminPayments", "memberships", "support"]) {
     assert.equal(canAccessPageForRole("admin", page), true, page);
   }
   for (const page of ["bookings", "payments", "reviews", "checkout"]) {
@@ -45,10 +46,10 @@ test("Admin can open management pages but Member-only payment and booking pages 
 });
 
 test("Trainer remains limited to the Trainer account area", () => {
-  for (const page of ["dashboard", "profile", "notifications", "support"]) {
+  for (const page of ["dashboard", "profile", "notifications"]) {
     assert.equal(canAccessPageForRole("trainer", page), true, page);
   }
-  for (const page of ["classes", "branches", "bookings", "payments", "manageClasses", "attendance", "users"]) {
+  for (const page of ["classes", "branches", "bookings", "payments", "manageClasses", "attendance", "users", "support"]) {
     assert.equal(canAccessPageForRole("trainer", page), false, page);
   }
 });

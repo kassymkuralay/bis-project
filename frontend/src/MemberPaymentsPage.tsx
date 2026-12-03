@@ -2,6 +2,7 @@ import PaymentBox from "./PaymentBox";
 import type { messages } from "./i18n";
 import { formatLocalizedDate } from "./dateFormat";
 import { demoPaymentMethodLabel } from "./paymentMethodLabels";
+import ActionIcon from "./ActionIcon";
 import type { Language, MyBookingPayment, PaymentHistoryItem } from "./types";
 
 type Translations = typeof messages.en;
@@ -27,13 +28,13 @@ export default function MemberPaymentsPage(props: {
     <section className="member-payments-page" aria-labelledby="member-payments-title">
       <div className="page-section-heading">
         <div>
-          <div className="section-kicker"><span>01</span> / {props.t.payments}</div>
+          <div className="section-kicker">{props.t.payments}</div>
           <h2 id="member-payments-title">{props.t.payments}<span className="heading-period">.</span></h2>
           <p>{props.t.paymentsIntro}</p>
         </div>
       </div>
       <div className="message message-info" role="note">{props.t.demoPaymentDisclaimer}</div>
-      {props.notice && <div className="message message-success" role="status" aria-live="polite" aria-atomic="true"><span aria-hidden="true">✓</span>{props.notice}</div>}
+      {props.notice && <div className="message message-success" role="status" aria-live="polite" aria-atomic="true"><ActionIcon name="check" />{props.notice}</div>}
       {props.loading ? (
         <div className="dashboard-empty" role="status" aria-live="polite">{props.t.loading}</div>
       ) : props.paymentsError ? (

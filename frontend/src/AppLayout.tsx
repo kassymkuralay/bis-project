@@ -1,4 +1,4 @@
-import { Suspense, useEffect, useState } from "react";
+import { Suspense, useEffect, useRef, useState } from "react";
 import type { MouseEvent, ReactNode } from "react";
 import type { Language, User } from "./types";
 import { messages } from "./i18n";
@@ -85,18 +85,42 @@ function roleLabel(role: User["role"], t: AppLayoutProps["t"]): string {
 
 export default function AppLayout(props: AppLayoutProps) {
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
+  const [desktopSidebarCollapsed, setDesktopSidebarCollapsed] = useState(() =>
+    window.matchMedia("(min-width: 761px) and (max-width: 1040px)").matches,
+  );
+  const menuButtonRef = useRef<HTMLButtonElement>(null);
   const closeMenu = () => setMobileMenuOpen(false);
+  useEffect(() => {
+    document.title = `${props.pageTitle} — Form & Field`;
+    document.documentElement.lang = props.language;
+  }, [props.pageTitle, props.language]);
   useEffect(() => {
     if (!mobileMenuOpen) return;
     const previousOverflow = document.body.style.overflow;
     document.body.style.overflow = "hidden";
+    const sidebar = document.getElementById("primary-navigation");
+    const firstAction = sidebar?.querySelector<HTMLElement>("a, button:not(:disabled)");
+    firstAction?.focus();
     function closeOnEscape(event: KeyboardEvent) {
       if (event.key === "Escape") setMobileMenuOpen(false);
+      if (event.key !== "Tab" || !sidebar) return;
+      const focusable = Array.from(sidebar.querySelectorAll<HTMLElement>("a[href], button:not(:disabled)"));
+      if (focusable.length === 0) return;
+      const first = focusable[0];
+      const last = focusable[focusable.length - 1];
+      if (event.shiftKey && document.activeElement === first) {
+        event.preventDefault();
+        last.focus();
+      } else if (!event.shiftKey && document.activeElement === last) {
+        event.preventDefault();
+        first.focus();
+      }
     }
     window.addEventListener("keydown", closeOnEscape);
     return () => {
       document.body.style.overflow = previousOverflow;
       window.removeEventListener("keydown", closeOnEscape);
+      menuButtonRef.current?.focus();
     };
   }, [mobileMenuOpen]);
   const languageOptions: { value: Language; label: string }[] = [
@@ -110,8 +134,21 @@ export default function AppLayout(props: AppLayoutProps) {
     props.onNavigate(event, page);
   }
 
+  function toggleNavigation() {
+    if (window.matchMedia("(max-width: 760px)").matches) {
+      setMobileMenuOpen((open) => !open);
+      return;
+    }
+    setDesktopSidebarCollapsed((collapsed) => !collapsed);
+  }
+  const isMobileViewport = window.matchMedia("(max-width: 760px)").matches;
+  const navigationExpanded = isMobileViewport ? mobileMenuOpen : !desktopSidebarCollapsed;
+  const navigationToggleLabel = isMobileViewport
+    ? mobileMenuOpen ? props.t.closeNavigation : props.t.openNavigation
+    : desktopSidebarCollapsed ? props.t.expandNavigation : props.t.collapseNavigation;
+
   return (
-    <div className="app-shell workspace-shell">
+    <div className={`app-shell workspace-shell${props.user ? " authenticated-shell" : " guest-shell"}${desktopSidebarCollapsed ? " is-sidebar-collapsed" : ""}`}>
       {mobileMenuOpen && (
         <button
           className="sidebar-backdrop"
@@ -134,9 +171,10 @@ export default function AppLayout(props: AppLayoutProps) {
             return <div className="sidebar-nav-item" key={item.page}>
               {group !== previousGroup && <div className="sidebar-group-label">{groupLabel}</div>}
               <a
-                className={`sidebar-link${props.page === item.page ? " active" : ""}`}
-                href={item.href}
-                aria-current={props.page === item.page ? "page" : undefined}
+              className={`sidebar-link${props.page === item.page || (item.page === "manageClasses" && props.page === "classes") ? " active" : ""}`}
+              href={item.href}
+              aria-current={props.page === item.page || (item.page === "manageClasses" && props.page === "classes") ? "page" : undefined}
+                title={item.label}
                 onClick={(event) => handleNavigate(event, item.page)}
               >
                 <Icon page={item.page} />
@@ -148,7 +186,6 @@ export default function AppLayout(props: AppLayoutProps) {
         </nav>
 
         <div className="sidebar-bottom">
-          {props.user && <button className="sidebar-signout" type="button" onClick={() => { closeMenu(); props.onLogout(); }} disabled={props.busy}>{props.t.logout}</button>}
           <div className="sidebar-language" aria-label={props.t.language}>
             {languageOptions.map((option) => (
               <button
@@ -167,12 +204,13 @@ export default function AppLayout(props: AppLayoutProps) {
       <div className="workspace-main">
         <header className="workspace-topbar">
           <button
-            className="mobile-menu-button"
             type="button"
-            aria-label={mobileMenuOpen ? props.t.closeNavigation : props.t.openNavigation}
-            aria-expanded={mobileMenuOpen}
+            ref={menuButtonRef}
+            aria-label={navigationToggleLabel}
+            aria-expanded={navigationExpanded}
             aria-controls="primary-navigation"
-            onClick={() => setMobileMenuOpen((open) => !open)}
+            onClick={toggleNavigation}
+            className={`mobile-menu-button${mobileMenuOpen ? " is-open" : ""}`}
           >
             <span /><span /><span />
           </button>
@@ -180,28 +218,38 @@ export default function AppLayout(props: AppLayoutProps) {
             <span className="brand-mark"><span /></span>
             <span>form <i>&amp;</i> field</span>
           </a>
-          <span className="mobile-role-tag">{props.user ? roleLabel(props.user.role, props.t) : ""}</span>
+          {!props.user && <nav className="guest-top-navigation" aria-label={props.t.navigation}>
+            {props.navigation.map((item) => <a
+              key={item.page}
+              className={`guest-top-link${props.page === item.page ? " active" : ""}`}
+              href={item.href}
+              aria-current={props.page === item.page ? "page" : undefined}
+              onClick={(event) => handleNavigate(event, item.page)}
+            >{item.label}</a>)}
+          </nav>}
+          {props.user && <span className="mobile-role-tag">{roleLabel(props.user.role, props.t)}</span>}
           {props.user ? (
-            <button className="topbar-account" type="button" onClick={props.onAccount} aria-label={`${props.t.myAccount}: ${props.user.name}`}>
-              <span className="avatar">{props.user.name.slice(0, 1).toUpperCase()}</span>
-              <span className="topbar-account-copy"><strong>{props.user.name}</strong><small>{props.t.myAccount}</small></span>
-              <span className="topbar-account-arrow" aria-hidden="true">↗</span>
-            </button>
+            <div className="topbar-account-area">
+              <button className="topbar-account" type="button" onClick={props.onAccount} aria-label={`${props.t.myAccount}: ${props.user.name}`}>
+                <span className="avatar">{props.user.name.slice(0, 1).toUpperCase()}</span>
+                <span className="topbar-account-copy"><strong>{props.user.name}</strong><small>{props.t.myAccount}</small></span>
+              </button>
+              <button className="topbar-account-signout" type="button" onClick={props.onLogout} disabled={props.busy}>{props.t.logout}</button>
+            </div>
           ) : (
-            <div className="topbar-guest-actions">
-              <button type="button" className="topbar-signin" onClick={props.onLogin}>{props.t.login}</button>
-              <button type="button" className="topbar-register" onClick={props.onRegister}>{props.t.register}<span aria-hidden="true">↗</span></button>
+            <div className="topbar-guest-tools">
+              <div className="topbar-language" aria-label={props.t.language}>
+                {languageOptions.map((option) => <button key={option.value} type="button" className={props.language === option.value ? "selected" : ""} onClick={() => props.onLanguageChange(option.value)} aria-label={option.value === "en" ? props.t.english : option.value === "ru" ? props.t.russian : props.t.kazakh} aria-pressed={props.language === option.value}>{option.label}</button>)}
+              </div>
+              <div className="topbar-guest-actions">
+                <button type="button" className="topbar-signin" onClick={props.onLogin}>{props.t.login}</button>
+                <button type="button" className="topbar-register" onClick={props.onRegister}>{props.t.register}</button>
+              </div>
             </div>
           )}
         </header>
-        <header className="workspace-page-header">
-          <div>
-          <span className="workspace-eyebrow">{props.user ? roleLabel(props.user.role, props.t) : props.t.guestHeaderLabel}</span>
-            <h1>{props.pageTitle}</h1>
-          </div>
-          {props.user && <span className={`role-tag role-${props.user.role}`}>{roleLabel(props.user.role, props.t)}</span>}
-        </header>
-        <main className="workspace-content">
+        <main className="workspace-content" aria-labelledby="app-page-title">
+          <h1 className="sr-only" id="app-page-title">{props.pageTitle}</h1>
           <Suspense fallback={<div className="protected-page-loading" role="status" aria-live="polite">{props.t.loading}</div>}>
             {props.children}
           </Suspense>

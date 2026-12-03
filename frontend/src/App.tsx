@@ -12,7 +12,7 @@ import { uniqueClassTypeLabels } from "./classTypeLabels";
 import AppLayout from "./AppLayout";
 import type { AppPage, NavigationItem } from "./AppLayout";
 import { canAccessPageForRole } from "./roleAccess";
-import { trainerNavigationPages } from "./trainerAttendance";
+import { canManageAttendanceForRole, trainerNavigationPages } from "./trainerAttendance";
 import MemberPaymentsPage from "./MemberPaymentsPage";
 import NotificationsPanel, { NotificationToast, notificationsTitle, useUnreadNotifications } from "./NotificationsPanel";
 import SupportChat from "./SupportChat";
@@ -39,6 +39,7 @@ const ReviewsPage = lazy(() => import("./ReviewsPage"));
 import { messages } from "./i18n";
 import { almatyDateKey, almatyDateTimeLocal, almatyDateTimeToUtcIso } from "./dateFormat";
 import { canCancelBooking } from "./bookingRules";
+import ActionIcon from "./ActionIcon";
 import type {
   AuthResult,
   AuthMode,
@@ -154,6 +155,10 @@ function localizeStoredMessage(message: string, from: Language, to: Language): s
     if (message === source[key]) return target[key];
   }
 
+  for (const [englishMessage, key] of Object.entries(apiErrorTranslations)) {
+    if (message === englishMessage || message === source[key]) return target[key];
+  }
+
   const dynamicPrefixKeys = ["bookingSuccess", "cancellationSuccess", "welcome"] as const;
   for (const key of dynamicPrefixKeys) {
     if (message.startsWith(source[key])) {
@@ -184,6 +189,7 @@ function App() {
   const [classes, setClasses] = useState<GymClass[]>([]);
   const [branches, setBranches] = useState<Branch[]>([]);
   const [branchesLoading, setBranchesLoading] = useState(false);
+  const [branchesError, setBranchesError] = useState("");
   const [trainers, setTrainers] = useState<Trainer[]>([]);
   const [trainersLoading, setTrainersLoading] = useState(false);
   const [trainerBranchAssignments, setTrainerBranchAssignments] = useState<TrainerBranchAssignments>({});
@@ -312,17 +318,17 @@ function App() {
     () => trainersForBranch(trainers, classDraft.branch_id, trainerBranchAssignments),
     [classDraft.branch_id, trainerBranchAssignments, trainers],
   );
-  const pageTitle = page === "dashboard" ? (user?.role === "trainer" ? t.trainerDashboardTitle : t.dashboard)
+  const pageTitle = page === "dashboard" ? (user?.role === "trainer" ? t.trainerDashboardTitle : user ? t.dashboard : t.home)
     : page === "classes" ? t.classes
       : page === "bookings" ? t.myBookings
         : page === "profile" ? t.myAccount
           : page === "trainers" ? t.trainers
-            : page === "manageClasses" ? t.classEditor
+            : page === "manageClasses" ? t.classes
               : page === "users" ? t.users
                   : page === "adminBookings" ? t.allBookings
                     : page === "attendance" ? t.staffAttendanceTitle
                   : page === "notifications" ? notificationsTitle(language)
-                    : page === "support" ? t.support
+                    : page === "support" ? (isAdmin ? t.feedbackInboxTitle : t.support)
                       : page === "branches" ? t.branches
                         : page === "memberships" ? t.memberships
                         : page === "guestPass" ? t.guestPassTitle
@@ -335,10 +341,17 @@ function App() {
   const navigation = useMemo<NavigationItem[]>(() => {
     const notificationsItem: NavigationItem = { page: "notifications", label: notificationsTitle(language), href: appPagePath.notifications, badge: unreadNotifications };
     const supportItem: NavigationItem = { page: "support", label: t.support, href: appPagePath.support };
+    const dashboardItem: NavigationItem = { page: "dashboard", label: user ? (user.role === "trainer" ? t.trainerDashboardTitle : t.dashboard) : t.home, href: appPagePath.dashboard, group: "discover" };
     const base: NavigationItem[] = [
-      { page: "dashboard", label: t.dashboard, href: appPagePath.dashboard, group: "discover" },
+      dashboardItem,
       { page: "classes", label: t.classes, href: appPagePath.classes, group: "discover" },
       { page: "trainers", label: t.trainers, href: appPagePath.trainers, group: "discover" },
+      { page: "branches", label: t.branches, href: appPagePath.branches, group: "discover" },
+    ];
+    const managementBase: NavigationItem[] = [
+      dashboardItem,
+      { page: "manageClasses", label: t.classes, href: appPagePath.manageClasses, group: "discover" },
+      { page: "trainers", label: t.manageTrainers, href: appPagePath.trainers, group: "discover" },
       { page: "branches", label: t.branches, href: appPagePath.branches, group: "discover" },
     ];
     if (user?.role === "member") {
@@ -355,25 +368,22 @@ function App() {
     }
     if (user?.role === "staff") {
       return [
-        ...base,
-        { page: "manageClasses", label: t.classEditor, href: appPagePath.manageClasses, group: "management" },
+        ...managementBase,
         { page: "attendance", label: t.staffAttendanceTitle, href: appPagePath.attendance, group: "management" },
         { page: "memberships", label: t.memberships, href: appPagePath.memberships, group: "management" },
-        { ...supportItem, group: "management" },
         { ...notificationsItem, group: "activity" },
         { page: "guestPass", label: t.guestPassTitle, href: appPagePath.guestPass, group: "activity" },
       ];
     }
     if (user?.role === "admin") {
       return [
-        ...base,
+        ...managementBase,
         { page: "users", label: t.users, href: appPagePath.users, group: "management" },
-        { page: "manageClasses", label: t.classEditor, href: appPagePath.manageClasses, group: "management" },
         { page: "adminBookings", label: t.allBookings, href: appPagePath.adminBookings, group: "management" },
         { page: "attendance", label: t.staffAttendanceTitle, href: appPagePath.attendance, group: "management" },
         { page: "adminPayments", label: t.payments, href: appPagePath.adminPayments, group: "management" },
         { page: "memberships", label: t.memberships, href: appPagePath.memberships, group: "management" },
-        { ...supportItem, group: "management" },
+        { page: "support", label: t.feedbackInboxTitle, href: appPagePath.support, group: "management" },
         { ...notificationsItem, group: "activity" },
         { page: "guestPass", label: t.guestPassTitle, href: appPagePath.guestPass, group: "activity" },
       ];
@@ -381,13 +391,13 @@ function App() {
     if (user?.role === "trainer") {
       return trainerNavigationPages.map((navPage) => ({
         page: navPage,
-        label: navPage === "dashboard" ? t.trainerDashboardTitle : navPage === "support" ? t.support : notificationsTitle(language),
+        label: navPage === "dashboard" ? t.trainerDashboardTitle : notificationsTitle(language),
         href: appPagePath[navPage],
         group: navPage === "dashboard" ? "discover" : "activity",
       }));
     }
-    return base;
-  }, [t.allBookings, t.classEditor, t.classes, t.dashboard, t.myBookings, t.payments, t.support, t.trainers, t.users, t.branches, t.memberships, t.guestPassTitle, t.classReviews, t.roleTrainer, t.trainerDashboardTitle, t.staffAttendanceTitle, user?.role, language, unreadNotifications]);
+    return user ? base : base.map((item) => item.page === "dashboard" ? { ...item, label: t.home } : item);
+  }, [t.allBookings, t.classes, t.dashboard, t.home, t.myBookings, t.payments, t.trainers, t.manageTrainers, t.users, t.branches, t.memberships, t.guestPassTitle, t.classReviews, t.feedbackInboxTitle, t.trainerDashboardTitle, t.staffAttendanceTitle, user, language, unreadNotifications]);
 
   function canAccessPage(targetPage: AppPage): boolean {
     return canAccessPageForRole(user?.role ?? null, targetPage);
@@ -568,6 +578,7 @@ function App() {
 
   const loadTrainers = useCallback(async () => {
     setTrainersLoading(true);
+    setTrainerError("");
     try {
       setTrainers(await api.trainers());
       setTrainerError("");
@@ -580,8 +591,9 @@ function App() {
 
   const loadBranches = useCallback(async () => {
     setBranchesLoading(true);
+    setBranchesError("");
     try { setBranches(await api.branches()); }
-    catch { setBranches([]); }
+    catch (reason) { setBranches([]); setBranchesError(errorMessage(reason, languageRef.current)); }
     finally { setBranchesLoading(false); }
   }, []);
 
@@ -664,6 +676,13 @@ function App() {
     const previousLanguage = previousLanguageRef.current;
     if (previousLanguage === language) return;
     setError((current) => localizeStoredMessage(current, previousLanguage, language));
+    setAuthBootstrapError((current) => localizeStoredMessage(current, previousLanguage, language));
+    setClassesLoadError((current) => localizeStoredMessage(current, previousLanguage, language));
+    setClassDetailsError((current) => localizeStoredMessage(current, previousLanguage, language));
+    setCheckoutError((current) => localizeStoredMessage(current, previousLanguage, language));
+    setBookingHistoryError((current) => localizeStoredMessage(current, previousLanguage, language));
+    setPaymentHistoryError((current) => localizeStoredMessage(current, previousLanguage, language));
+    setPaymentsError((current) => localizeStoredMessage(current, previousLanguage, language));
     setAuthError((current) => localizeStoredMessage(current, previousLanguage, language));
     setNotice((current) => localizeStoredMessage(current, previousLanguage, language));
     setDashboardError((current) => localizeStoredMessage(current, previousLanguage, language));
@@ -683,7 +702,7 @@ function App() {
   useEffect(() => {
     localStorage.setItem(LANGUAGE_KEY, language);
     document.documentElement.lang = language === "kk" ? "kk-KZ" : language;
-    document.title = page === "dashboard" ? t.dashboardPageTitle
+    document.title = page === "dashboard" ? (user ? t.dashboardPageTitle : t.homePageTitle)
       : page === "classes" ? t.classesPageTitle
         : page === "bookings" ? t.bookingsPageTitle
           : page === "checkout" ? t.checkoutPageTitle
@@ -700,7 +719,7 @@ function App() {
     document
       .querySelector<HTMLMetaElement>('meta[name="description"]')
       ?.setAttribute("content", t.pageDescription);
-  }, [language, page, t.accountPageTitle, t.adminBookingsPageTitle, t.bookingsPageTitle, t.checkoutPageTitle, t.branchesPageTitle, t.membershipsPageTitle, t.recoveryPageTitle, t.classesPageTitle, t.dashboardPageTitle, t.manageClassesPageTitle, t.pageDescription, t.paymentsPageTitle, t.trainersPageTitle, t.usersPageTitle]);
+  }, [language, page, user, t.accountPageTitle, t.adminBookingsPageTitle, t.bookingsPageTitle, t.checkoutPageTitle, t.branchesPageTitle, t.membershipsPageTitle, t.recoveryPageTitle, t.classesPageTitle, t.dashboardPageTitle, t.homePageTitle, t.manageClassesPageTitle, t.pageDescription, t.paymentsPageTitle, t.trainersPageTitle, t.usersPageTitle]);
 
   useEffect(() => {
     if (page !== "payments") return;
@@ -893,8 +912,8 @@ function App() {
   }, [page, showClassForm, trainerBranchAssignments, trainerBranchAssignmentsStatus, trainers]);
 
   useEffect(() => {
-    if (page === "classes" || page === "manageClasses" || page === "memberships" || page === "trainers") void loadBranches();
-  }, [loadBranches, page]);
+    if ((page === "dashboard" && !user) || page === "classes" || page === "manageClasses" || page === "memberships" || page === "trainers") void loadBranches();
+  }, [loadBranches, page, user?.role]);
 
   useEffect(() => {
     if (page !== "payments" || !token || user?.role !== "member") return;
@@ -1508,6 +1527,11 @@ function App() {
             trainers={trainers}
             trainersLoading={trainersLoading}
             trainersError={trainerError}
+            onRetryTrainers={() => void loadTrainers()}
+            branches={branches}
+            branchesLoading={branchesLoading}
+            branchesError={branchesError}
+            onRetryBranches={() => void loadBranches()}
             language={language}
             t={t}
             busy={busy}
@@ -1616,6 +1640,7 @@ function App() {
             token={token}
             language={language}
             t={t}
+            readOnly={user ? !canManageAttendanceForRole(user.role) : true}
             title={t.staffAttendanceTitle}
             intro={t.staffAttendanceIntro}
           />
@@ -1641,7 +1666,7 @@ function App() {
 
         <NotificationToast token={user ? token : ""} userId={user?.id ?? 0} language={language} page={page} unread={unreadNotifications} onOpen={() => navigateToPage("notifications")} />
 
-        {user && token && <SupportChat token={token} userId={user.id} language={language} classes={classes} bookings={bookings} />}
+        {user?.role === "member" && token && <SupportChat token={token} userId={user.id} language={language} classes={classes} bookings={bookings} />}
 
         {page === "notifications" && user && token && (
           <NotificationsPanel token={token} language={language} onChange={refreshUnreadNotifications} />
@@ -1670,8 +1695,8 @@ function App() {
           />
         )}
 
-        {page === "support" && user && token && (
-          <FeedbackPage token={token} language={language} t={t} manager={isManager} />
+        {page === "support" && user && token && (user.role === "member" || isAdmin) && (
+          <FeedbackPage token={token} language={language} t={t} manager={isAdmin} />
         )}
 
         {page === "guestPass" && user && token && (
@@ -1679,20 +1704,47 @@ function App() {
         )}
 
         {page === "reviews" && user?.role === "member" && token && (
-          <ReviewsPage token={token} language={language} t={t} />
+          <ReviewsPage token={token} language={language} t={t} onSaved={() => { void loadClasses("", true); void loadTrainers(); }} />
         )}
 
-        {page === "branches" && <BranchesPage token={token} manager={isManager} language={language} t={t} />}
+        {page === "branches" && <BranchesPage
+          token={token}
+          manager={isManager}
+          language={language}
+          t={t}
+          classes={classes}
+          classesLoading={classesLoading}
+          onViewClasses={(branchId) => {
+            setClassBranchFilter(String(branchId));
+            setClassDateFilter("");
+            setClassTrainerFilter("");
+            setClassTypeFilter("");
+            setClassDifficultyFilter("");
+            setClassSortOrder("asc");
+            navigateToPage(isManager ? "manageClasses" : "classes");
+          }}
+        />}
         {page === "trainers" && !isManager && (
           <TrainersPage
             trainers={trainers}
             classes={classes}
+            classesLoading={classesLoading}
             branches={branches}
             loading={trainersLoading}
             error={trainerError}
             language={language}
             t={t}
             onViewClass={(gymClass) => { navigateToPage("classes"); openClassDetails(gymClass); }}
+            onRetry={() => void loadTrainers()}
+            onBrowseTrainerClasses={(trainerId) => {
+              setClassTrainerFilter(String(trainerId));
+              setClassDateFilter("");
+              setClassTypeFilter("");
+              setClassDifficultyFilter("");
+              setClassBranchFilter("");
+              setClassSortOrder("asc");
+              navigateToPage("classes");
+            }}
           />
         )}
         {page === "memberships" && user && <MembershipsPage token={token} user={user} manager={isManager} language={language} t={t} onManagePaymentMethods={() => navigateToPage("profile")} onBrowseClasses={() => navigateToPage("classes")} onPurchaseCompleted={async () => { if (token) await Promise.all([loadBookings(token), loadBookingHistory(token), loadPaymentHistory(token)]); }} />}
@@ -1701,7 +1753,7 @@ function App() {
         {page === "profile" && user && (
           <section className="profile-page" aria-labelledby="profile-title">
             <div className="profile-page-heading">
-              <div className="section-kicker"><span>03</span> / {t.myAccount}</div>
+              <div className="section-kicker">{t.myAccount}</div>
               <h1 id="profile-title">{t.myAccount}<span className="heading-period">.</span></h1>
               <p>{t.profileIntro}</p>
             </div>
@@ -1752,7 +1804,7 @@ function App() {
                   </div>
                   <div className="profile-form-actions">
                     <button className="submit-button" type="submit" disabled={profileBusy}>
-                      {profileBusy ? t.saving : t.saveProfile}<span aria-hidden="true">↗</span>
+                      {profileBusy ? t.saving : t.saveProfile}<ActionIcon name="open" />
                     </button>
                     <button className="outline-button" type="button" onClick={cancelProfileEdit} disabled={profileBusy}>
                       {t.discard}
@@ -1779,13 +1831,13 @@ function App() {
                     <p className="profile-edit-unavailable" role="note">{t.profileEditUnavailable}</p>
                   ) : (
                     <button className="outline-button profile-edit-button" type="button" onClick={beginProfileEdit}>
-                      {t.editProfile}<span aria-hidden="true">↗</span>
+                      {t.editProfile}<ActionIcon name="open" />
                     </button>
                   )}
                 </>
               )}
               {profileError && <div className="message message-error profile-message" role="alert" aria-atomic="true"><span aria-hidden="true">!</span>{profileError}<button type="button" onClick={() => setProfileError("")} aria-label={t.dismissMessage}>×</button></div>}
-              {profileNotice && <div className="message message-success profile-message" role="status" aria-live="polite" aria-atomic="true"><span aria-hidden="true">✓</span>{profileNotice}<button type="button" onClick={() => setProfileNotice("")} aria-label={t.dismissMessage}>×</button></div>}
+              {profileNotice && <div className="message message-success profile-message" role="status" aria-live="polite" aria-atomic="true"><ActionIcon name="check" />{profileNotice}<button type="button" onClick={() => setProfileNotice("")} aria-label={t.dismissMessage}>×</button></div>}
             </div>
             <div className="profile-page-card account-security-card">
               <h2>{t.securityTitle}</h2>
@@ -1802,7 +1854,7 @@ function App() {
                 <label>{t.confirmNewPassword}
                   <input type="password" autoComplete="new-password" required minLength={10} maxLength={128} value={passwordDraft.confirm} onChange={(event) => setPasswordDraft((current) => ({ ...current, confirm: event.target.value }))} disabled={securityBusy} />
                 </label>
-                <button className="submit-button" type="submit" disabled={securityBusy}>{securityBusy ? t.saving : t.changePassword}<span aria-hidden="true">↗</span></button>
+                <button className="submit-button" type="submit" disabled={securityBusy}>{securityBusy ? t.saving : t.changePassword}<ActionIcon name="open" /></button>
               </form>
               <form className="deactivate-account-form" onSubmit={(event) => void submitAccountDeactivation(event)}>
                 <strong>{t.deactivateAccount}</strong>
@@ -1816,7 +1868,6 @@ function App() {
             {user.role === "member" && <MembershipSummary token={token} language={language} t={t} />}
             {user.role === "member" && <PaymentMethodsSection token={token} language={language} t={t} />}
             <SecurityQuestionSection token={token} language={language} t={t} />
-            <div className="profile-page-card profile-shortcuts"><h2>{t.profileSections}</h2><div className="dashboard-quick-actions">{user.role === "member" && <><button className="outline-button" type="button" onClick={() => navigateToPage("bookings")}>{t.myBookings} ↗</button><button className="outline-button" type="button" onClick={() => navigateToPage("payments")}>{t.paymentHistoryTitle} ↗</button></>}<button className="outline-button" type="button" onClick={() => navigateToPage("notifications")}>{notificationsTitle(language)} ↗</button><button className="outline-button" type="button" onClick={() => navigateToPage("support")}>{t.support} ↗</button></div></div>
           </section>
         )}
 
@@ -1827,7 +1878,7 @@ function App() {
         {page === "trainers" && user && isManager && (
           <section className="trainer-management-page" aria-labelledby="trainer-page-title">
             <div className="trainer-page-heading">
-              <div className="section-kicker"><span>04</span> / {t.manage}</div>
+              <div className="section-kicker">{t.manage}</div>
               <h1 id="trainer-page-title">{t.manageTrainers}<span className="heading-period">.</span></h1>
               <p>{t.trainersIntro}</p>
             </div>
@@ -1840,7 +1891,7 @@ function App() {
               )}
             </div>
             {trainerError && <div className="message message-error trainer-message" role="alert" aria-atomic="true"><span aria-hidden="true">!</span>{trainerError}<button type="button" onClick={() => setTrainerError("")} aria-label={t.dismissMessage}>×</button></div>}
-            {trainerNotice && <div className="message message-success trainer-message" role="status" aria-live="polite" aria-atomic="true"><span aria-hidden="true">✓</span>{trainerNotice}<button type="button" onClick={() => setTrainerNotice("")} aria-label={t.dismissMessage}>×</button></div>}
+            {trainerNotice && <div className="message message-success trainer-message" role="status" aria-live="polite" aria-atomic="true"><ActionIcon name="check" />{trainerNotice}<button type="button" onClick={() => setTrainerNotice("")} aria-label={t.dismissMessage}>×</button></div>}
             {showTrainerForm && (
               <form className="editor-form trainer-editor" onSubmit={(event) => void saveTrainer(event)} aria-label={editingTrainerId === null ? t.addTrainer : t.editTrainer}>
                 <div className="editor-title-row">
@@ -1862,7 +1913,7 @@ function App() {
                   <label className="span-two">{t.trainerDescription}<textarea rows={3} value={trainerDraft.description} onChange={(event) => setTrainerDraft((current) => ({ ...current, description: event.target.value }))} disabled={trainerBusy} /></label>
                 </div>
                 <div className="editor-actions">
-                  <button className="submit-button compact" type="submit" disabled={trainerBusy}>{trainerBusy ? t.saving : t.saveClass}<span aria-hidden="true">↗</span></button>
+                  <button className="submit-button compact" type="submit" disabled={trainerBusy}>{trainerBusy ? t.saving : t.saveClass}<ActionIcon name="open" /></button>
                   <button type="button" className="text-button" onClick={() => { setShowTrainerForm(false); setEditingTrainerId(null); }} disabled={trainerBusy}>{t.discard}</button>
                 </div>
               </form>
@@ -1902,13 +1953,13 @@ function App() {
           <section className="management-section" id="studio-tools">
             <div className="management-heading">
               <div>
-                <div className="section-kicker"><span>{user ? "03" : "02"}</span> / {t.manage}</div>
+                <div className="section-kicker">{t.manage}</div>
                 <h2>{t.classEditor}<span className="heading-period">.</span></h2>
               </div>
               {!showClassForm && <button className="outline-button" onClick={startNewClass}>+ {t.newClass}</button>}
             </div>
             {error && <div className="message message-error" role="alert" aria-atomic="true"><span aria-hidden="true">!</span>{error}<button type="button" onClick={() => setError("")} aria-label={t.dismissMessage}>×</button></div>}
-            {notice && <div className="message message-success" role="status" aria-live="polite" aria-atomic="true"><span aria-hidden="true">✓</span>{notice}<button type="button" onClick={() => setNotice("")} aria-label={t.dismissMessage}>×</button></div>}
+            {notice && <div className="message message-success" role="status" aria-live="polite" aria-atomic="true"><ActionIcon name="check" />{notice}<button type="button" onClick={() => setNotice("")} aria-label={t.dismissMessage}>×</button></div>}
             <p className="management-copy">{t.roleHelp}</p>
             {showClassForm && (
               <form className="editor-form" onSubmit={(event) => void saveClass(event)}>
@@ -1969,7 +2020,7 @@ function App() {
                   <label>{t.price}<input required type="number" min={0} step="0.01" value={classDraft.price} onChange={(event) => updateClassDraft("price", event.target.value)} /></label>
                 </div>
                 <div className="editor-actions">
-                  <button className="submit-button compact" type="submit" disabled={busy}>{editingClassId ? t.saveClass : t.addClass}<span>↗</span></button>
+                  <button className="submit-button compact" type="submit" disabled={busy}>{editingClassId ? t.saveClass : t.addClass}<ActionIcon name="open" /></button>
                   <button type="button" className="text-button" onClick={() => { setShowClassForm(false); setEditingClassId(null); }}>{t.discard}</button>
                 </div>
               </form>
@@ -2033,12 +2084,12 @@ function App() {
           <section className="management-section people-section">
             <div className="management-heading">
               <div>
-                <div className="section-kicker"><span>{user ? "04" : "03"}</span> / {t.roleAdmin}</div>
+                <div className="section-kicker">{t.roleAdmin}</div>
                 <h2>{t.users}<span className="heading-period">.</span></h2>
               </div>
             </div>
             {error && <div className="message message-error" role="alert" aria-atomic="true"><span aria-hidden="true">!</span>{error}<button type="button" onClick={() => setError("")} aria-label={t.dismissMessage}>×</button></div>}
-            {notice && <div className="message message-success" role="status" aria-live="polite" aria-atomic="true"><span aria-hidden="true">✓</span>{notice}<button type="button" onClick={() => setNotice("")} aria-label={t.dismissMessage}>×</button></div>}
+            {notice && <div className="message message-success" role="status" aria-live="polite" aria-atomic="true"><ActionIcon name="check" />{notice}<button type="button" onClick={() => setNotice("")} aria-label={t.dismissMessage}>×</button></div>}
             <form className="person-create-form" onSubmit={(event) => void createPerson(event)}>
               <div className="person-form-title"><span className="small-plus">+</span><strong>{t.addPerson}</strong></div>
               <div className="person-create-grid">
@@ -2069,7 +2120,7 @@ function App() {
                   </select>
                 </label>}
               </div>
-              <button className="outline-button" type="submit" disabled={busy || (personDraft.role === "trainer" && personDraft.trainer_id === null)}>{t.createPerson}<span>↗</span></button>
+              <button className="outline-button" type="submit" disabled={busy || (personDraft.role === "trainer" && personDraft.trainer_id === null)}>{t.createPerson}<ActionIcon name="open" /></button>
             </form>
             <label className="people-search"><span>⌕</span><input value={peopleSearch} onChange={(event) => setPeopleSearch(event.target.value)} placeholder={t.searchMembers} /></label>
             {users.length === 0 ? <div className="people-empty">{t.noMembers}</div> : (
@@ -2130,6 +2181,8 @@ type TranslationKey = keyof typeof messages.en;
 
 const apiErrorTranslations: Record<string, TranslationKey> = {
   "Something went wrong. Please try again.": "errorGeneric",
+  "Couldn't reach the server. Check that it is running and try again.": "networkError",
+  "The server connection is not configured. Please try again later.": "networkError",
   "The request timed out. Please try again.": "errorRequestTimeout",
   "An account with this email already exists.": "errorAccountExists",
   "Email or password is incorrect.": "errorInvalidCredentials",

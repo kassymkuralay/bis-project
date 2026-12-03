@@ -86,7 +86,7 @@ export default function AdminOverview(props: {
     <section className="management-section admin-overview">
       <div className="management-heading">
         <div>
-          <div className="section-kicker"><span>00</span> / {t.admin}</div>
+          <div className="section-kicker">{t.admin}</div>
           <h2>{props.view === "dashboard" ? t.title : t.allBookings}<span className="heading-period">.</span></h2>
         </div>
         <button type="button" className="admin-refresh" onClick={() => { clearReadCache(); void load(); }}>{t.refresh} ↻</button>

@@ -6,12 +6,13 @@ const publicPages: AppPage[] = ["dashboard", "classes", "branches", "trainers", 
 export function canAccessPageForRole(role: Role | null, page: AppPage): boolean {
   if (page === "dashboard") return true;
   if (role === "trainer") {
-    return page === "profile" || page === "notifications" || page === "support";
+    return page === "profile" || page === "notifications";
   }
   if (publicPages.includes(page)) return true;
   if (!role) return false;
 
-  if (page === "profile" || page === "notifications" || page === "support") return true;
+  if (page === "profile" || page === "notifications") return true;
+  if (page === "support") return role === "member" || role === "admin";
   if (page === "bookings" || page === "payments" || page === "reviews" || page === "checkout") {
     return role === "member";
   }

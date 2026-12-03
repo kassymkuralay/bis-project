@@ -4,6 +4,7 @@ import type { Language, ReviewableClass } from "./types";
 import type { messages } from "./i18n";
 import "./reviews.css";
 import { formatLocalizedDate } from "./dateFormat";
+import ActionIcon from "./ActionIcon";
 
 type Translations = typeof messages.en;
 
@@ -16,7 +17,7 @@ function reviewError(reason: unknown, t: Translations): string {
   return t.errorGeneric;
 }
 
-export default function ReviewsPage(props: { token: string; language: Language; t: Translations }) {
+export default function ReviewsPage(props: { token: string; language: Language; t: Translations; onSaved?: () => void }) {
   const translationsRef = useRef(props.t);
   translationsRef.current = props.t;
   const [items, setItems] = useState<ReviewableClass[]>([]);
@@ -52,6 +53,7 @@ export default function ReviewsPage(props: { token: string; language: Language; 
       const review = await api.saveClassReview(props.token, item.booking_id, ratings[item.booking_id] ?? 5, comments[item.booking_id] ?? "");
       setItems((current) => current.map((row) => row.booking_id === item.booking_id ? { ...row, review } : row));
       setNotice(props.t.reviewSaved);
+      props.onSaved?.();
     } catch (reason) {
       setError(reviewError(reason, props.t));
     } finally {
@@ -60,7 +62,7 @@ export default function ReviewsPage(props: { token: string; language: Language; 
   }
 
   return <section className="reviews-page" aria-labelledby="reviews-page-title">
-    <div className="page-section-heading"><div><div className="section-kicker"><span>09</span> / {props.t.classReviews}</div>
+    <div className="page-section-heading"><div><div className="section-kicker">{props.t.classReviews}</div>
       <h2 id="reviews-page-title">{props.t.classReviews}<span className="heading-period">.</span></h2><p>{props.t.reviewsIntro}</p>
     </div></div>
     {error && <div className="message message-error" role="alert">{error}</div>}
@@ -88,7 +90,7 @@ export default function ReviewsPage(props: { token: string; language: Language; 
               </div>
             </fieldset>
             <label>{props.t.reviewComment}<textarea maxLength={2000} rows={3} value={comments[item.booking_id] ?? ""} onChange={(event) => setComments((current) => ({ ...current, [item.booking_id]: event.target.value }))} disabled={busyId !== null} /></label>
-            <button className="outline-button" type="button" onClick={() => void save(item)} disabled={busyId !== null}>{busyId === item.booking_id ? props.t.saving : item.review ? props.t.reviewUpdate : props.t.reviewSubmit}<span aria-hidden="true">↗</span></button>
+            <button className="outline-button" type="button" onClick={() => void save(item)} disabled={busyId !== null}>{busyId === item.booking_id ? props.t.saving : item.review ? props.t.reviewUpdate : props.t.reviewSubmit}<ActionIcon name="open" /></button>
           </article>;
         })}</div>}
   </section>;

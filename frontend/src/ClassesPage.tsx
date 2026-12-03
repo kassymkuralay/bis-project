@@ -1,6 +1,9 @@
 import type { Branch, Language, GymClass, Trainer } from "./types";
 import type { messages } from "./i18n";
 import { formatLocalizedDate } from "./dateFormat";
+import ClassArtwork from "./ClassArtwork";
+import { localizedClassType } from "./classTypeLabels";
+import ActionIcon from "./ActionIcon";
 
 type Translations = typeof messages.en;
 
@@ -56,7 +59,7 @@ export default function ClassesPage(props: ClassesPageProps) {
     <section className="classes-page" id="schedule" aria-labelledby="classes-title">
       <div className="page-section-heading">
         <div>
-          <div className="section-kicker"><span>01</span> / {t.studio}</div>
+          <div className="section-kicker">{t.studio}</div>
           <h2 id="classes-title">{t.schedule}<span className="heading-period">.</span></h2>
           <p>{t.scheduleNote}</p>
         </div>
@@ -96,7 +99,7 @@ export default function ClassesPage(props: ClassesPageProps) {
           <span>{t.classType}</span>
           <select value={props.typeFilter} onChange={(event) => props.onTypeFilterChange(event.target.value)}>
             <option value="">{t.allClassTypes}</option>
-            {props.classTypes.map((classType) => <option key={classType} value={classType}>{classType}</option>)}
+            {props.classTypes.map((classType) => <option key={classType} value={classType}>{localizedClassType(classType, props.language)}</option>)}
           </select>
         </label>}
         {props.difficulties.length > 0 && <label className="class-filter-control">
@@ -151,13 +154,19 @@ export default function ClassesPage(props: ClassesPageProps) {
       )}
       {props.notice && (
         <div className="message message-success" role="status" aria-live="polite" aria-atomic="true">
-          <span aria-hidden="true">✓</span>{props.notice}
+          <ActionIcon name="check" />{props.notice}
           <button type="button" onClick={props.onClearNotice} aria-label={t.dismissMessage}>×</button>
         </div>
       )}
 
       {props.loading ? (
-        <div className="empty-state" role="status"><span className="loading-dot" />{t.loading}</div>
+        <div className="class-skeleton-list" role="status" aria-label={t.loading} aria-busy="true">
+          {[0, 1, 2].map((item) => <div className="class-skeleton-row" key={item} aria-hidden="true">
+            <span className="skeleton-block class-skeleton-date" />
+            <span className="class-skeleton-copy"><i className="skeleton-block" /><i className="skeleton-block" /><i className="skeleton-block" /></span>
+            <span className="skeleton-block class-skeleton-action" />
+          </div>)}
+        </div>
       ) : props.classes.length === 0 ? (
         <div className="empty-state">
           <strong>{hasActiveFilters ? t.noClassesMatchFilters : t.noClasses}</strong>
@@ -183,7 +192,6 @@ export default function ClassesPage(props: ClassesPageProps) {
           ))}
         </div>
       )}
-      <div className="schedule-foot"><span className="foot-dash" /> {t.footer} <span className="foot-dash" /></div>
     </section>
   );
 }
@@ -232,12 +240,13 @@ function ClassCard(props: {
       }}
     >
       <div className="class-date" aria-label={`${dateLabel}, ${time}`}><span>{month}</span><strong>{day}</strong><small><time dateTime={gymClass.starts_at}>{time}</time></small></div>
+      <ClassArtwork className="class-card-artwork" classType={gymClass.class_type} title={gymClass.title} />
       <div className="class-info">
         <div className="class-title-row">
           <h3>{gymClass.title}</h3>
           <span className={`class-status ${statusClass}`}>{statusLabel}</span>
         </div>
-        {gymClass.class_type && <span className="class-type-tag">{gymClass.class_type}</span>}
+        {gymClass.class_type && <span className="class-type-tag">{localizedClassType(gymClass.class_type, language)}</span>}
         {(gymClass.review_count ?? 0) > 0 && gymClass.average_rating != null && <div className="class-card-rating" aria-label={`${t.averageRating}: ${gymClass.average_rating.toFixed(1)} / 5, ${t.totalReviews}: ${gymClass.review_count}`}>
           <span className="class-rating-stars" aria-hidden="true" style={{ backgroundImage: `linear-gradient(90deg, #9b7732 ${Math.max(0, Math.min(100, gymClass.average_rating * 20))}%, #dfe2d9 ${Math.max(0, Math.min(100, gymClass.average_rating * 20))}%)` }}>★★★★★</span>
           <strong>{gymClass.average_rating.toFixed(1)}</strong><span>· {gymClass.review_count} {t.totalReviews.toLowerCase()}</span>
@@ -256,7 +265,7 @@ function ClassCard(props: {
         </div>}
       </div>
       <div className="class-action">
-        <button className="class-details-button" type="button" onClick={props.onDetails}>{t.viewDetails}<span aria-hidden="true">↗</span></button>
+        <button className="class-details-button" type="button" onClick={props.onDetails}>{t.viewDetails}<ActionIcon name="open" /></button>
         {props.manager && (
           <div className="class-admin-actions">
             <button type="button" onClick={props.onEdit}>{t.editClass}</button>

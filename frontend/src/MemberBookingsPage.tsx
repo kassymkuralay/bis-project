@@ -7,6 +7,8 @@ import { formatLocalizedDate } from "./dateFormat";
 import { canCancelBooking, classCompletionTimestamp } from "./bookingRules";
 import { api } from "./api";
 import { attendanceTranslationKey, localizedAttendanceError, memberCanCheckIn } from "./trainerAttendance";
+import ClassArtwork from "./ClassArtwork";
+import ActionIcon from "./ActionIcon";
 
 type Translations = typeof messages.en;
 type BookingTab = "upcoming" | "completed" | "cancelled";
@@ -133,11 +135,11 @@ export default function MemberBookingsPage(props: MemberBookingsPageProps) {
     <section className="member-dashboard bookings-page" aria-labelledby="bookings-title">
       <div className="dashboard-heading">
         <div>
-          <div className="section-kicker"><span>01</span> / {t.myBookings}</div>
+          <div className="section-kicker">{t.myBookings}</div>
           <h2 id="bookings-title">{t.myBookings}<span className="heading-period">.</span></h2>
           <p>{t.bookingManagementIntro}</p>
         </div>
-        <button className="outline-button dashboard-schedule-link" type="button" onClick={props.onBrowseClasses}>{t.browseClasses}<span aria-hidden="true">↗</span></button>
+        <button className="outline-button dashboard-schedule-link" type="button" onClick={props.onBrowseClasses}>{t.browseClasses}<ActionIcon name="open" /></button>
       </div>
 
       <div className="dashboard-stats">
@@ -165,7 +167,7 @@ export default function MemberBookingsPage(props: MemberBookingsPageProps) {
       </section>
 
       {props.error && <div className="message message-error" role="alert" aria-atomic="true"><span aria-hidden="true">!</span>{props.error}<button type="button" className="text-button" onClick={props.onRetry}>{t.retry}</button><button type="button" onClick={props.onClearError} aria-label={t.dismissMessage}>×</button></div>}
-      {props.notice && <div className="message message-success" role="status" aria-live="polite" aria-atomic="true"><span aria-hidden="true">✓</span>{props.notice}<button type="button" onClick={props.onClearNotice} aria-label={t.dismissMessage}>×</button></div>}
+      {props.notice && <div className="message message-success" role="status" aria-live="polite" aria-atomic="true"><ActionIcon name="check" />{props.notice}<button type="button" onClick={props.onClearNotice} aria-label={t.dismissMessage}>×</button></div>}
 
       <div className="booking-tabs" role="tablist" aria-label={t.myBookings}>
         {tabs.map((tab) => <button type="button" role="tab" key={tab.key} aria-selected={activeTab === tab.key} className={activeTab === tab.key ? "active" : ""} onClick={() => setActiveTab(tab.key)}>
@@ -177,7 +179,7 @@ export default function MemberBookingsPage(props: MemberBookingsPageProps) {
         <section className="booking-tab-panel" role="tabpanel" aria-label={tabs.find((tab) => tab.key === activeTab)?.label}>
           {activeTab === "upcoming" && (upcoming.length ? <div className="dashboard-booking-list">
             {upcoming.map((booking) => <BookingCard key={booking.id} booking={booking} language={props.language} t={t} busy={props.busy} onCancel={canCancelBooking(booking.gym_class.starts_at, now) ? () => props.onCancel(booking) : undefined} />)}
-          </div> : <div className="dashboard-empty"><strong>{t.noUpcomingBookings}</strong><span>{bookingTotal === 0 ? t.noBookingsHint : t.noUpcomingHint}</span><button className="dashboard-empty-link" type="button" onClick={props.onBrowseClasses}>{t.browseClasses}<span aria-hidden="true">↗</span></button></div>)}
+          </div> : <div className="dashboard-empty"><strong>{t.noUpcomingBookings}</strong><span>{bookingTotal === 0 ? t.noBookingsHint : t.noUpcomingHint}</span><button className="dashboard-empty-link" type="button" onClick={props.onBrowseClasses}>{t.browseClasses}<ActionIcon name="open" /></button></div>)}
 
           {activeTab === "completed" && (props.historyLoading ? <div className="dashboard-empty" role="status">{t.loading}</div> : props.historyError ? <div className="message message-error" role="alert">{props.historyError}<button type="button" className="text-button" onClick={props.onRetry}>{t.retry}</button></div> : completed.length ? <div className="dashboard-booking-list">
             {completed.map((booking) => <BookingCard key={`${booking.id}-${"booking_id" in booking ? booking.booking_id : "current"}`} booking={booking} language={props.language} t={t} busy={props.busy} kicker={t.statusCompleted} />)}
@@ -199,6 +201,7 @@ export function BookingCard(props: {
   busy: boolean;
   onCancel?: () => void;
   kicker?: string;
+  showArtwork?: boolean;
 }) {
   const { booking, language, t } = props;
   const gymClass = booking.gym_class;
@@ -207,8 +210,9 @@ export function BookingCard(props: {
   const time = Number.isNaN(start.getTime()) ? t.notAvailable : formatLocalizedDate(start, language, { hour: "2-digit", minute: "2-digit" });
   const status = booking.status === "booked" || booking.status === "confirmed" ? t.statusBooked : booking.status === "cancelled" ? t.statusCancelled : t.statusUnknown;
   return (
-    <article className="dashboard-booking">
-      <div className="dashboard-booking-mark" aria-hidden="true">{props.kicker === t.statusCompleted ? "✓" : "•"}</div>
+    <article className={`dashboard-booking${props.showArtwork ? " has-artwork" : ""}`}>
+      <div className="dashboard-booking-mark" aria-hidden="true">{props.kicker === t.statusCompleted ? <ActionIcon name="check" /> : <span className="dashboard-booking-mark-dot" />}</div>
+      {props.showArtwork && <ClassArtwork className="dashboard-booking-artwork" classType={gymClass.class_type} title={gymClass.title} />}
       <div className="dashboard-booking-main">
         <div className="dashboard-booking-kicker">{props.kicker ?? t.upcomingClasses}</div>
         <h4>{gymClass.title}</h4>

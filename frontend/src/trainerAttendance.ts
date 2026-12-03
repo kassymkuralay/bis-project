@@ -4,7 +4,11 @@ import type { messages } from "./i18n";
 
 type Translations = typeof messages.en;
 
-export const trainerNavigationPages = ["dashboard", "notifications", "support"] as const;
+export const trainerNavigationPages = ["dashboard", "notifications"] as const;
+
+export function canManageAttendanceForRole(role: "member" | "trainer" | "staff" | "admin"): boolean {
+  return role === "trainer" || role === "admin";
+}
 
 export function memberCanCheckIn(item: MemberAttendance): boolean {
   return item.can_check_in && item.status === "not_checked_in";
