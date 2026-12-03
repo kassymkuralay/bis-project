@@ -3,7 +3,7 @@
 | | |
 |---|---|
 | **Lecture time** | Friday 13:00–16:00 |
-| **Group number and name** | _TODO: group number and name_ |
+| **Group number and name** | 8 — CoreFive |
 | **Team number** | 8 |
 | **Project name** | Gym Booking System (Form & Field) |
 | **Live site** | https://bis-project-five.vercel.app |
@@ -14,9 +14,9 @@
 |---|---|---|
 | 24B032146 | [kassymkuralay](https://github.com/kassymkuralay) | Team lead, deployment (Vercel, Render, Supabase), class pages and filters, memberships and one-time sessions |
 | 24B032147 | [NazymKassymbay](https://github.com/NazymKassymbay) | Requirements, admin overview dashboard, notifications, AI support chat with personal class recommendations |
-| 24B032145 | _TODO_ | Payments: payment history, status, amounts; admin payment statistics dashboard |
+| 24B032145 | [gu1nazz](https://github.com/gu1nazz) | Payments: payment history, status, amounts; admin payment statistics dashboard |
 | 24B032148 | [Aihanymk](https://github.com/Aihanymk) | Class feedback, attendance tracking (trainer check-in) |
-| 24B031673 | [Baimahan-Banu00](https://github.com/Baimahan-Banu00) | Profile, password reset/recovery, guest passes, promo codes, class reviews |
+| 24B031673 | [banubajmahan35-art](https://github.com/banubajmahan35-art) | Profile, password reset/recovery, guest passes, promo codes, class reviews |
 
 ## What the system does
 
