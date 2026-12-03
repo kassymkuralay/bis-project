@@ -1,6 +1,8 @@
-// AI support chat: floating button + chat window (owner: Nazym, Week 13).
+// AI support chat: floating button + chat window (owner: Nazym, Weeks 13-14).
 // Sends the question to POST /api/support/chat (backend/app/support.py), together
 // with the class schedule and the user's own bookings that the website already shows.
+// Week 14: past bookings are sent too, so the backend can pick personal recommendations
+// (backend/app/recommendations.py), and the conversation survives a page reload.
 import { useEffect, useRef, useState } from "react";
 import type { FormEvent } from "react";
 import type { Booking, GymClass, Language } from "./types";
@@ -9,6 +11,22 @@ import "./support-chat.css";
 const API_ROOT = (import.meta.env.VITE_API_URL?.trim().replace(/\/+$/, "")) ||
   (import.meta.env.DEV ? "http://localhost:8000" : "");
 const SUPPORT_REQUEST_TIMEOUT_MS = 21_000;
+const STORED_MESSAGES = 30;
+
+// sessionStorage (not localStorage): the chat survives a reload, but is gone when the
+// tab is closed, so the next person on a shared computer does not see it.
+function storageKey(userId: number) {
+  return `gym-support-chat-${userId}`;
+}
+
+function loadMessages(userId: number): ChatMessage[] {
+  try {
+    const saved = JSON.parse(window.sessionStorage.getItem(storageKey(userId)) ?? "[]");
+    return Array.isArray(saved) ? saved.filter((item) => item && typeof item.text === "string").slice(-STORED_MESSAGES) : [];
+  } catch {
+    return [];
+  }
+}
 
 interface ChatMessage {
   role: "user" | "assistant";
@@ -23,7 +41,8 @@ const labels = {
     placeholder: "Type your question…", send: "Send", thinking: "Thinking…",
     error: "Could not get an answer. Please try again.", tooMany: "Too many questions. Please wait a few minutes.",
     faqNote: "Quick answer", disclaimer: "AI can make mistakes. Check important details on the Classes page.",
-    suggestions: ["What classes are tomorrow?", "What are my bookings?", "How do I cancel a booking?"],
+    newChat: "New chat",
+    suggestions: ["Recommend a class for me", "What classes are tomorrow?", "What are my bookings?", "How do I cancel a booking?"],
   },
   ru: {
     open: "Открыть AI-помощника", close: "Закрыть", title: "AI-помощник", subtitle: "Вопросы о занятиях, бронях и оплате",
@@ -31,7 +50,8 @@ const labels = {
     placeholder: "Введите вопрос…", send: "Отправить", thinking: "Думаю…",
     error: "Не удалось получить ответ. Попробуйте ещё раз.", tooMany: "Слишком много вопросов. Подождите несколько минут.",
     faqNote: "Быстрый ответ", disclaimer: "AI может ошибаться. Проверяйте важное на странице «Занятия».",
-    suggestions: ["Какие занятия завтра?", "Какие у меня брони?", "Как отменить бронирование?"],
+    newChat: "Новый чат",
+    suggestions: ["Посоветуйте мне занятие", "Какие занятия завтра?", "Какие у меня брони?", "Как отменить бронирование?"],
   },
   kk: {
     open: "AI көмекшіні ашу", close: "Жабу", title: "AI көмекші", subtitle: "Сабақтар, брондар және төлем туралы сұраңыз",
@@ -39,7 +59,8 @@ const labels = {
     placeholder: "Сұрағыңызды жазыңыз…", send: "Жіберу", thinking: "Ойланып жатырмын…",
     error: "Жауап алу мүмкін болмады. Қайталап көріңіз.", tooMany: "Сұрақ тым көп. Бірнеше минут күтіңіз.",
     faqNote: "Жылдам жауап", disclaimer: "AI қателесуі мүмкін. Маңыздысын «Сабақтар» бетінен тексеріңіз.",
-    suggestions: ["Ертең қандай сабақтар бар?", "Менің брондауларым қандай?", "Брондаудан қалай бас тартамын?"],
+    newChat: "Жаңа чат",
+    suggestions: ["Маған сабақ ұсыныңыз", "Ертең қандай сабақтар бар?", "Менің брондауларым қандай?", "Брондаудан қалай бас тартамын?"],
   },
 } satisfies Record<Language, Record<string, string | string[]>>;
 
@@ -56,15 +77,26 @@ function classContext(item: GymClass) {
   };
 }
 
+// Gemini marks class names as **bold**. Turn only that into <strong>; everything else
+// stays plain text, so the answer can never inject HTML into the page.
+function renderText(text: string) {
+  return text.split(/(\*\*[^*\n]+\*\*)/g).map((part, index) =>
+    part.startsWith("**") && part.endsWith("**") && part.length > 4
+      ? <strong key={index}>{part.slice(2, -2)}</strong>
+      : part.replace(/^\* /gm, "• "),
+  );
+}
+
 export default function SupportChat(props: {
   token: string;
+  userId: number;
   language: Language;
   classes: GymClass[];
   bookings: Booking[];
 }) {
   const t = labels[props.language];
   const [open, setOpen] = useState(false);
-  const [messages, setMessages] = useState<ChatMessage[]>([]);
+  const [messages, setMessages] = useState<ChatMessage[]>(() => loadMessages(props.userId));
   const [draft, setDraft] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
@@ -78,6 +110,21 @@ export default function SupportChat(props: {
   useEffect(() => {
     if (open) inputRef.current?.focus();
   }, [open]);
+
+  // Save the conversation for this user (a different user gets their own, empty chat).
+  useEffect(() => {
+    try {
+      window.sessionStorage.setItem(storageKey(props.userId), JSON.stringify(messages.slice(-STORED_MESSAGES)));
+    } catch {
+      // Storage can be full or blocked (private mode): the chat still works without it.
+    }
+  }, [messages, props.userId]);
+
+  function startNewChat() {
+    setMessages([]);
+    setError("");
+    inputRef.current?.focus();
+  }
 
   async function ask(question: string) {
     const text = question.trim();
@@ -105,7 +152,14 @@ export default function SupportChat(props: {
           history,
           context: {
             classes: upcoming.map(classContext),
-            my_bookings: props.bookings.filter((item) => item.status === "booked").slice(0, 20).map((item) => classContext(item.gym_class)),
+            // Upcoming active bookings, and finished ones (only to learn what the user likes).
+            my_bookings: props.bookings
+              .filter((item) => item.status === "booked" && new Date(item.gym_class.starts_at).getTime() >= now)
+              .slice(0, 20).map((item) => classContext(item.gym_class)),
+            booking_history: props.bookings
+              .filter((item) => item.status !== "cancelled" && new Date(item.gym_class.starts_at).getTime() < now)
+              .sort((a, b) => new Date(b.gym_class.starts_at).getTime() - new Date(a.gym_class.starts_at).getTime())
+              .slice(0, 30).map((item) => classContext(item.gym_class)),
           },
         }),
       });
@@ -136,6 +190,9 @@ export default function SupportChat(props: {
               <strong>{t.title}</strong>
               <small>{t.subtitle}</small>
             </div>
+            {messages.length > 0 && (
+              <button type="button" className="support-chat-reset" onClick={startNewChat} disabled={busy}>{t.newChat}</button>
+            )}
             <button type="button" className="support-chat-close" aria-label={t.close} onClick={() => setOpen(false)}>×</button>
           </header>
 
@@ -151,7 +208,7 @@ export default function SupportChat(props: {
             {messages.map((message, index) => (
               <div key={index} className={`support-message from-${message.role}`}>
                 {message.source === "faq" && <span className="support-faq-tag">{t.faqNote}</span>}
-                {message.text}
+                {message.role === "assistant" ? renderText(message.text) : message.text}
               </div>
             ))}
             {busy && <div className="support-message from-assistant support-typing">{t.thinking}</div>}

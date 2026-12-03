@@ -1,4 +1,4 @@
-"""Tests for the AI support chat (owner: Nazym, Week 13).
+"""Tests for the AI support chat (owner: Nazym, Weeks 13-14).
 
 Gemini is never called for real: call_gemini is replaced with a fake,
 so the tests need no API key and no internet.
@@ -114,6 +114,60 @@ class SupportChatTests(unittest.TestCase):
                         support.call_gemini("prompt", [], "question")
         self.assertEqual(post.call_count, 1)
         self.assertEqual(post.call_args.kwargs["deadline"], 100.0 + support.OVERALL_TIMEOUT_SECONDS)
+
+    # ---------------------------------------------------------- Week 14
+    def _soon(self, days, hour_utc):
+        from datetime import datetime, timedelta, timezone
+        start = (datetime.now(timezone.utc) + timedelta(days=days)).replace(hour=hour_utc, minute=0, second=0, microsecond=0)
+        return start.isoformat().replace("+00:00", "Z")
+
+    def _recommendation_body(self, message, language):
+        return {
+            "message": message,
+            "language": language,
+            "context": {
+                "classes": [
+                    {"title": "Morning Yoga", "class_type": "yoga", "trainer": "Aidos", "starts_at": self._soon(2, 4), "remaining_capacity": 4},
+                    {"title": "Evening Boxing", "class_type": "boxing", "trainer": "Arman", "starts_at": self._soon(2, 13), "remaining_capacity": 4},
+                ],
+                "booking_history": [
+                    {"title": "Morning Yoga", "class_type": "yoga", "trainer": "Aidos", "starts_at": self._soon(-5, 4)},
+                ],
+            },
+        }
+
+    def test_prompt_contains_recommendations_chosen_by_code(self):
+        captured = {}
+
+        def fake_gemini(system_prompt, history, message):
+            captured["prompt"] = system_prompt
+            return "Try Morning Yoga."
+
+        with mock.patch.object(support, "call_gemini", side_effect=fake_gemini):
+            status, _ = self.ask(self._recommendation_body("What should I attend?", "en"))
+        self.assertEqual(status, 200)
+        section = captured["prompt"].split("Personal recommendations", 1)[1]
+        self.assertIn("Morning Yoga", section)
+        self.assertIn("you often choose yoga", section)
+        self.assertNotIn("Evening Boxing", section)
+
+    def test_recommendations_work_without_gemini(self):
+        with mock.patch.dict(os.environ, {"GEMINI_API_KEY": ""}):
+            status, reply = self.ask(self._recommendation_body("Маған қандай сабақ ұсынасыз?", "kk"))
+        self.assertEqual(status, 200)
+        self.assertEqual(reply["source"], "faq")
+        self.assertIn("Morning Yoga", reply["reply"])
+        self.assertIn("жиі таңдайсыз", reply["reply"])
+        self.assertNotIn("Evening Boxing", reply["reply"])
+
+    def test_empty_gemini_model_uses_the_default_list(self):
+        with mock.patch.dict(os.environ, {"GEMINI_API_KEY": "test-key", "GEMINI_MODEL": "  "}):
+            with mock.patch.object(support, "_post_with_retry", return_value={
+                "candidates": [{"content": {"parts": [{"text": "hello"}]}}]
+            }) as post:
+                self.assertEqual(support.call_gemini("prompt", [], "question"), "hello")
+        first_model = support.DEFAULT_GEMINI_MODELS.split(",")[0]
+        self.assertIn(first_model, post.call_args.args[0])
 
     def test_rate_limit_and_validation(self):
         self.assertEqual(self.ask({"message": ""})[0], 422)
