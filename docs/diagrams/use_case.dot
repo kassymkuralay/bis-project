@@ -1,0 +1,24 @@
+// Use-case diagram: Form & Field Gym Booking System (render: dot -Tpng use_case.dot -o use_case.png)
+digraph usecase {
+  rankdir=LR; nodesep=0.25; ranksep=1.1; fontname="Helvetica";
+  node [fontname="Helvetica", fontsize=12]; edge [arrowhead=none, color="#555555"];
+  member [label="Member", shape=box, style="rounded,filled", fillcolor="#e9f3d0"];
+  subgraph cluster_sys {
+    label="Form & Field — Gym Booking System"; style="rounded"; color="#888888"; fontsize=14;
+    node [shape=ellipse, style=filled, fillcolor="#f4f5f0"];
+    uc1 [label="Register and log in"]; uc2 [label="Search and filter classes"];
+    uc3 [label="Book a class"]; uc4 [label="Cancel a booking"];
+    uc5 [label="Pay for a class (demo)"]; uc6 [label="Buy a membership"];
+    uc7 [label="Read notifications"]; uc8 [label="Ask AI support /\nget recommendations"];
+    uc9 [label="Review an attended class"]; uc10 [label="Mark attendance / check-in"];
+    uc11 [label="Manage classes\n(create, edit, delete)"]; uc12 [label="Manage users and roles"];
+    uc13 [label="View admin dashboard\nand payment statistics"];
+  }
+  trainer [label="Trainer", shape=box, style="rounded,filled", fillcolor="#e9f3d0"];
+  admin [label="Admin / Staff", shape=box, style="rounded,filled", fillcolor="#e9f3d0"];
+  gemini [label="Gemini AI\n(external system)", shape=box, style="rounded,dashed"];
+  member -> {uc1 uc2 uc3 uc4 uc5 uc6 uc7 uc8 uc9};
+  {uc1 uc7 uc10} -> trainer;
+  {uc1 uc10 uc11 uc12 uc13} -> admin;
+  uc8 -> gemini [style=dashed, arrowhead=vee, label=" uses"];
+}
