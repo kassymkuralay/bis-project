@@ -1,0 +1,14 @@
+/* Decorative effects only. Reduced-motion users are covered by the rule in styles.css. */
+@media (hover: hover) {
+  .class-card, .trainer-directory-card, .expansion-card { transition: transform .2s ease, box-shadow .2s ease, background-color .2s ease; }
+  .class-card:hover, .trainer-directory-card:hover, .expansion-card:hover { transform: translateY(-3px); box-shadow: 0 10px 24px rgb(25 32 25 / 9%); }
+  .class-card:hover { background-color: var(--white); }
+}
+
+/* Opacity only, so fixed dialogs inside a page keep their position. */
+.workspace-content > * { animation: page-fade-in .35s ease backwards; }
+@keyframes page-fade-in { from { opacity: 0; } to { opacity: 1; } }
+
+/* Sits on the left so it never covers the support chat button. */
+.back-to-top { position: fixed; left: 20px; bottom: 20px; z-index: 40; width: 44px; height: 44px; display: grid; place-items: center; border: 0; border-radius: 50%; background: var(--dark); color: var(--green); font-size: 20px; cursor: pointer; box-shadow: 0 6px 16px rgb(0 0 0 / 20%); animation: page-fade-in .2s ease; }
+.back-to-top:hover { background: #35432e; }
