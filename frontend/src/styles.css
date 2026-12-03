@@ -1127,3 +1127,5 @@ button:focus-visible, input:focus-visible, textarea:focus-visible, select:focus-
   .recovery-form input, .recovery-form select, .guest-pass-redeem-form input,
   .reviewable-class-card textarea, .promo-controls input { font-size: 16px; }
 }
+/* Week 14 admin design: keep the trainer picker readable in the add-person form. */
+.person-create-grid .person-trainer-field { grid-column: 1 / -1; }

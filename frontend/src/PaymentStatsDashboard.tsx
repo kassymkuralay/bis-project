@@ -1,7 +1,7 @@
 // Admin payment statistics dashboard (Week 13, Kassym Gulnaz).
 // Shown at the top of /admin/payments. Data: GET /api/admin/payment-stats (admin only).
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { api } from "./api";
+import { api, clearReadCache } from "./api";
 import { messages } from "./i18n";
 import { formatLocalizedDate } from "./dateFormat";
 import { demoPaymentMethodLabel } from "./paymentMethodLabels";
@@ -131,7 +131,7 @@ export default function PaymentStatsDashboard(props: { token: string; language: 
               </button>
             ))}
           </div>
-          <button className="outline-button" type="button" onClick={() => void load()} disabled={loading}>
+          <button className="outline-button" type="button" onClick={() => { clearReadCache(); void load(); }} disabled={loading}>
             {t.refresh}
           </button>
         </div>

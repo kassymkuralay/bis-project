@@ -164,7 +164,8 @@ export default function NotificationsPanel(props: { token: string; language: Lan
     } catch {
       setError(translationsRef.current.loadError);
     } finally {
-      if (!hasLoadedRef.current) setLoading(false);
+      // Always leave the first-load state, otherwise the list never appears.
+      setLoading(false);
     }
   }, [props.token]);
 

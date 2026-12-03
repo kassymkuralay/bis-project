@@ -262,6 +262,12 @@ function App() {
   const [classesLoadError, setClassesLoadError] = useState("");
   const [authError, setAuthError] = useState("");
   const [notice, setNotice] = useState("");
+  // Week 14: success messages (e.g. "Welcome back") hide by themselves.
+  useEffect(() => {
+    if (!notice) return;
+    const timer = window.setTimeout(() => setNotice(""), 5000);
+    return () => window.clearTimeout(timer);
+  }, [notice]);
   const [dashboardError, setDashboardError] = useState("");
   const [dashboardNotice, setDashboardNotice] = useState("");
   const [paymentNotice, setPaymentNotice] = useState("");
@@ -296,6 +302,20 @@ function App() {
   checkoutMissingRef.current = t.checkoutClassMissing;
   const isManager = user?.role === "staff" || user?.role === "admin";
   const isAdmin = user?.role === "admin";
+  // Week 14: download the admin page code in the background right after an
+  // admin signs in, so opening each tab does not wait for its first download.
+  useEffect(() => {
+    if (!isAdmin) return;
+    const timer = window.setTimeout(() => {
+      void Promise.all([
+        import("./AdminOverview"), import("./AdminPayments"), import("./PaymentStatsDashboard"),
+        import("./ClassesPage"), import("./TrainersPage"), import("./BranchesPage"),
+        import("./MembershipsPage"), import("./FeedbackPage"), import("./ReviewsPage"),
+        import("./GuestPassPage"),
+      ]).catch(() => undefined);
+    }, 1500);
+    return () => window.clearTimeout(timer);
+  }, [isAdmin]);
   const classDraftTrainerId = useMemo(() => {
     if (classDraft.trainer_id !== null) return classDraft.trainer_id;
     const normalizedName = classDraft.trainer.trim().replace(/\s+/g, " ").toLocaleLowerCase();
@@ -2030,7 +2050,7 @@ function App() {
                 <label>{t.fullName}<input required minLength={2} maxLength={100} value={personDraft.name} onChange={(event) => setPersonDraft({ ...personDraft, name: event.target.value })} /></label>
                 <label>{t.email}<input required type="email" maxLength={150} value={personDraft.email} onChange={(event) => setPersonDraft({ ...personDraft, email: event.target.value })} /></label>
                 <label>{t.tempPassword}<input required type="password" minLength={10} maxLength={128} value={personDraft.password} onChange={(event) => setPersonDraft({ ...personDraft, password: event.target.value })} /></label>
-                <label>{t.roleAdmin}
+                <label>{t.roleField}
                   <select value={personDraft.role} onChange={(event) => setPersonDraft({ ...personDraft, role: event.target.value as Role, trainer_id: null })}>
                     <option value="member">{t.roleMember}</option>
                     <option value="trainer">{t.roleTrainer}</option>
@@ -2038,7 +2058,7 @@ function App() {
                     <option value="admin">{t.roleAdmin}</option>
                   </select>
                 </label>
-                {personDraft.role === "trainer" && <label>{t.selectTrainerAccount}
+                {personDraft.role === "trainer" && <label className="person-trainer-field">{t.selectTrainerAccount}
                   <select required value={personDraft.trainer_id ?? ""} onChange={(event) => {
                     const selectedId = event.target.value ? Number(event.target.value) : null;
                     const selectedTrainer = trainers.find((item) => item.id === selectedId);
