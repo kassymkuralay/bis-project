@@ -2104,7 +2104,7 @@ class PostgresSchemaApiTests(unittest.TestCase):
         _, listed = self.call("GET", "/api/me/guest-passes", "member")
         self.assertIn("expired", {item["status"] for item in listed})
 
-    def test_class_reviews_require_owners_completed_confirmed_bookings(self):
+    def test_class_reviews_require_owner_attendance_and_preserve_historical_reviews(self):
         with self.sessions() as db:
             completed = PgClass(
                 title="Completed Review Class",
@@ -2135,20 +2135,44 @@ class PostgresSchemaApiTests(unittest.TestCase):
                 capacity=5,
                 price=Decimal("0"),
             )
-            db.add_all([completed, upcoming, in_progress, unknown_end])
+            legacy_completed = PgClass(
+                title="Legacy Review Class",
+                starts_at=datetime.now(timezone.utc) - timedelta(days=3),
+                ends_at=datetime.now(timezone.utc) - timedelta(days=3) + timedelta(minutes=45),
+                capacity=5,
+                price=Decimal("0"),
+            )
+            db.add_all([completed, upcoming, in_progress, unknown_end, legacy_completed])
             db.flush()
             own_completed = PgBooking(member_id=self.member.id, gym_class_id=completed.id, status="confirmed")
             own_upcoming = PgBooking(member_id=self.member.id, gym_class_id=upcoming.id, status="confirmed")
             own_in_progress = PgBooking(member_id=self.member.id, gym_class_id=in_progress.id, status="confirmed")
             own_unknown_end = PgBooking(member_id=self.member.id, gym_class_id=unknown_end.id, status="confirmed")
+            own_legacy_completed = PgBooking(member_id=self.member.id, gym_class_id=legacy_completed.id, status="confirmed")
             other_user = PgUser(username="review.other", password_hash="hash", role="member")
             other_member = PgMember(full_name="Review Other", email="review-other@example.test")
             other_user.member_profiles.append(other_member)
-            db.add_all([own_completed, own_upcoming, own_in_progress, own_unknown_end, other_user])
+            db.add_all([own_completed, own_upcoming, own_in_progress, own_unknown_end, own_legacy_completed, other_user])
+            db.flush()
+            db.add(PgClassAttendance(
+                booking_id=own_completed.id,
+                status="attended",
+                checked_in_at=datetime.now(timezone.utc) - timedelta(days=2),
+            ))
+            # A legacy review remains readable even though no attendance row
+            # exists; do not invent attendance to make it newly reviewable.
+            db.add(PgClassReview(
+                booking_id=own_legacy_completed.id,
+                member_id=self.member.id,
+                class_id=legacy_completed.id,
+                rating=4,
+                comment="Historical review without attendance data",
+            ))
             db.commit()
             completed_id, upcoming_id = completed.id, upcoming.id
             completed_booking_id, upcoming_booking_id = own_completed.id, own_upcoming.id
             in_progress_booking_id, unknown_end_booking_id = own_in_progress.id, own_unknown_end.id
+            legacy_completed_id, legacy_booking_id = legacy_completed.id, own_legacy_completed.id
             other_user_id = other_user.id
         self.tokens["other"] = create_access_token(other_user_id)[0]
 
@@ -2157,6 +2181,7 @@ class PostgresSchemaApiTests(unittest.TestCase):
         self.assertEqual(code, 200)
         self.assertEqual([row["booking_id"] for row in reviewable], [completed_booking_id])
         self.assertIsNone(reviewable[0]["review"])
+        self.assertEqual(self.call("GET", "/api/me/reviewable-classes", "staff")[0], 403)
         self.assertEqual(
             self.call("PUT", f"/api/me/bookings/{in_progress_booking_id}/review", "member", {"rating": 5, "comment": "Still in class"})[0],
             409,
@@ -2168,6 +2193,10 @@ class PostgresSchemaApiTests(unittest.TestCase):
         self.assertEqual(
             self.call("PUT", f"/api/me/bookings/{upcoming_booking_id}/review", "member", {"rating": 5, "comment": "Too early"})[0],
             409,
+        )
+        self.assertEqual(
+            self.call("PUT", f"/api/me/bookings/{legacy_booking_id}/review", "member", {"rating": 5, "comment": "No attendance"})[0],
+            403,
         )
         code, saved = self.call(
             "PUT", f"/api/me/bookings/{completed_booking_id}/review", "member", {"rating": 4, "comment": "Good session"}
@@ -2181,10 +2210,18 @@ class PostgresSchemaApiTests(unittest.TestCase):
         self.assertEqual(updated_code, 200)
         self.assertEqual(updated["id"], saved["id"])
         self.assertEqual(updated["rating"], 5)
+        self.assertEqual(
+            self.call("PUT", f"/api/me/bookings/{completed_booking_id}/review", "other", {"rating": 4, "comment": "Not owner"})[0],
+            404,
+        )
         public_code, public_reviews = self.call("GET", f"/api/classes/{completed_id}/reviews")
         self.assertEqual(public_code, 200)
         self.assertEqual(len(public_reviews), 1)
         self.assertNotIn("member_email", public_reviews[0])
+        legacy_code, legacy_reviews = self.call("GET", f"/api/classes/{legacy_completed_id}/reviews")
+        self.assertEqual(legacy_code, 200)
+        self.assertEqual(len(legacy_reviews), 1)
+        self.assertEqual(legacy_reviews[0]["comment"], "Historical review without attendance data")
         self.assertEqual(
             self.call("PUT", f"/api/me/bookings/{upcoming_booking_id}/review", "other", {"rating": 4, "comment": "Not owner"})[0],
             404,

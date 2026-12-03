@@ -75,6 +75,8 @@ class SupportChatTests(unittest.TestCase):
         self.assertIn("Aru", captured["prompt"])
         self.assertIn("if unclear, use English", captured["prompt"])
         self.assertIn("tomorrow is", captured["prompt"])
+        self.assertIn("unverified browser snapshot", captured["prompt"])
+        self.assertIn("Never confirm a booking, payment, price, or available seat", captured["prompt"])
 
     def test_without_key_faq_answers_in_users_language(self):
         with mock.patch.dict(os.environ, {"GEMINI_API_KEY": ""}):
@@ -146,7 +148,7 @@ class SupportChatTests(unittest.TestCase):
         with mock.patch.object(support, "call_gemini", side_effect=fake_gemini):
             status, _ = self.ask(self._recommendation_body("What should I attend?", "en"))
         self.assertEqual(status, 200)
-        section = captured["prompt"].split("Personal recommendations", 1)[1]
+        section = captured["prompt"].split("Potential recommendations", 1)[1]
         self.assertIn("Morning Yoga", section)
         self.assertIn("you often choose yoga", section)
         self.assertNotIn("Evening Boxing", section)

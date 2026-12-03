@@ -28,6 +28,7 @@ MAX_RECOMMENDATIONS = 3
 class ClassLike(Protocol):
     """Any object with these fields (the chat's ClassContext model fits)."""
 
+    class_id: int | None
     title: str
     trainer: str
     class_type: str | None
@@ -51,8 +52,13 @@ def parse_start(value: str) -> datetime | None:
     return moment if moment.tzinfo else moment.replace(tzinfo=timezone.utc)
 
 
-def _key(item: ClassLike) -> tuple[str, str]:
-    return item.title.strip().casefold(), item.starts_at
+def _key(item: ClassLike) -> tuple[str, int | str, str | None]:
+    # Prefer the stable class identity: separate branches can schedule an
+    # identically named class at the same time. Keep the legacy fallback for
+    # older clients that do not send class_id.
+    if item.class_id is not None:
+        return "id", item.class_id, None
+    return "legacy", f"{item.title.strip().casefold()}|{item.starts_at}", _norm(getattr(item, "location", None))
 
 
 def _norm(value: str | None) -> str:
@@ -106,11 +112,11 @@ def recommend_classes(
 
 REASON_TEXT = {
     "en": {"same_type": "you often choose {type}", "same_trainer": "you have trained with {trainer}",
-           "usual_time": "it is at your usual time", "new_user": "it is soon and has free places"},
+           "usual_time": "it is at your usual time", "new_user": "it starts soon; check current availability"},
     "ru": {"same_type": "вы часто выбираете {type}", "same_trainer": "вы уже занимались у тренера {trainer}",
-           "usual_time": "это ваше привычное время", "new_user": "скоро и есть свободные места"},
+           "usual_time": "это ваше привычное время", "new_user": "занятие скоро; проверьте наличие мест"},
     "kk": {"same_type": "сіз {type} сабағын жиі таңдайсыз", "same_trainer": "сіз {trainer} жаттықтырушымен жаттыққансыз",
-           "usual_time": "бұл сіздің әдеттегі уақытыңыз", "new_user": "жақында басталады және бос орын бар"},
+           "usual_time": "бұл сіздің әдеттегі уақытыңыз", "new_user": "сабақ жақында; бос орынды тексеріңіз"},
 }
 
 

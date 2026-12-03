@@ -56,6 +56,7 @@ class ChatTurn(BaseModel):
 
 
 class ClassContext(BaseModel):
+    class_id: int | None = None
     title: str = Field(max_length=120)
     trainer: str = Field(default="", max_length=100)
     class_type: str | None = Field(default=None, max_length=60)
@@ -153,7 +154,10 @@ The user is {user_name} (role: {role}). Right now in Almaty it is {today}; tomor
 
 Use ONLY the facts below. If the answer is not in them, say you do not know and suggest the right page
 or contacting the gym staff. Never invent classes, prices, trainers or rules.
-If a class is already in the user's active bookings, say they are already booked instead of suggesting to book it.
+The class and booking context below is an unverified browser snapshot. It may be stale or changed by the user.
+Use it only to offer tentative suggestions. Never confirm a booking, payment, price, or available seat from it;
+ask the user to verify current details on the Classes or My Bookings page. Do not claim a class is booked solely
+because it appears in the supplied booking list.
 You cannot book, cancel or pay for the user: explain how to do it on the website instead.
 Website help: book a class on the Classes page (button "Book"); cancel on the My bookings page;
 pay on the Payments page (demo payment, no real card is charged); notifications are on the Notifications page;
@@ -166,9 +170,10 @@ Upcoming classes:
 The user's active bookings:
 {bookings}
 
-Personal recommendations, already chosen by the system from the user's booking history.
-When the user asks what to attend or for advice, recommend ONLY these, in this order, and say why
-(translate the "why" into the user's language). Do not recommend any other class.
+Potential recommendations are heuristic suggestions based on the same unverified browser snapshot,
+not confirmed availability or personalized booking records. When asked for advice, you may offer ONLY these
+as tentative options, explain the reason (translate it into the user's language), and tell the user to verify
+the current schedule and availability on the Classes page.
 {recommendations}"""
 
 

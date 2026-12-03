@@ -56,6 +56,68 @@ test("overlapping read requests share one in-flight fetch", async () => {
   }
 });
 
+test("only stable public catalogs are cached; member and availability reads stay fresh", async () => {
+  const previousFetch = globalThis.fetch;
+  const counts = new Map();
+  globalThis.fetch = async (url) => {
+    const path = new URL(String(url)).pathname;
+    counts.set(path, (counts.get(path) ?? 0) + 1);
+    return new Response("[]", { status: 200, headers: { "Content-Type": "application/json" } });
+  };
+  try {
+    const { api } = await loadClient();
+    await api.trainers();
+    await api.trainers();
+    await api.bookings("member-token");
+    await api.bookings("member-token");
+    await api.classes();
+    await api.classes();
+    assert.equal(counts.get("/api/trainers"), 1);
+    assert.equal(counts.get("/api/me/bookings"), 2);
+    assert.equal(counts.get("/api/classes"), 2);
+  } finally {
+    globalThis.fetch = previousFetch;
+  }
+});
+
+test("an in-flight catalog GET cannot repopulate stale cache after a mutation", async () => {
+  const previousFetch = globalThis.fetch;
+  let getCount = 0;
+  let resolveOldGet;
+  globalThis.fetch = async (url, init) => {
+    if (init.method === "POST") {
+      return new Response(JSON.stringify({ id: 1, full_name: "New Trainer" }), {
+        status: 201, headers: { "Content-Type": "application/json" },
+      });
+    }
+    getCount += 1;
+    if (getCount === 1) {
+      return new Promise((resolve) => { resolveOldGet = resolve; });
+    }
+    return new Response(JSON.stringify([{ id: 2, full_name: "Fresh Trainer" }]), {
+      status: 200, headers: { "Content-Type": "application/json" },
+    });
+  };
+  try {
+    const { api, clearReadCache } = await loadClient();
+    clearReadCache();
+    const oldRead = api.trainers();
+    await new Promise((resolve) => setImmediate(resolve));
+    await api.createTrainer("staff-token", { full_name: "New Trainer" });
+    const freshRead = await api.trainers();
+    resolveOldGet(new Response(JSON.stringify([{ id: 1, full_name: "Stale Trainer" }]), {
+      status: 200, headers: { "Content-Type": "application/json" },
+    }));
+    await oldRead;
+    const afterRace = await api.trainers();
+    assert.deepEqual(freshRead, [{ id: 2, full_name: "Fresh Trainer" }]);
+    assert.deepEqual(afterRace, freshRead);
+    assert.equal(getCount, 2);
+  } finally {
+    globalThis.fetch = previousFetch;
+  }
+});
+
 test("a transient network failure is retried once for a read request", async () => {
   const previousFetch = globalThis.fetch;
   let count = 0;

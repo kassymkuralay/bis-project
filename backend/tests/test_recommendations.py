@@ -49,11 +49,20 @@ class RecommendationTests(unittest.TestCase):
         recs = recommend_classes(upcoming, [booked], now=NOW)
         self.assertEqual([r.gym_class.title for r in recs], ["Open Yoga"])
 
+    def test_same_title_and_time_at_different_branch_is_not_treated_as_booked_class(self):
+        booked = gym_class("Morning Yoga", "yoga", "Aidos", 1, 4)
+        booked.class_id = 10
+        other_branch = gym_class("Morning Yoga", "yoga", "Aidos", 1, 4)
+        other_branch.class_id = 11
+        recs = recommend_classes([other_branch], [booked], now=NOW)
+        self.assertEqual([item.gym_class.class_id for item in recs], [11])
+
     def test_new_user_gets_the_soonest_classes_with_places(self):
         upcoming = [gym_class(f"Class {day}", "pilates", "Dana", day, 6) for day in (4, 1, 3, 2)]
         recs = recommend_classes(upcoming, [], now=NOW)
         self.assertEqual([r.gym_class.title for r in recs], ["Class 1", "Class 2", "Class 3"])
         self.assertEqual(recs[0].reasons, ["new_user"])
+        self.assertIn("check current availability", explain(recs[0], "en"))
 
     def test_reasons_are_translated(self):
         history = [gym_class("Boxing", "boxing", "Arman", -2, 13)]

@@ -66,6 +66,7 @@ const labels = {
 
 function classContext(item: GymClass) {
   return {
+    class_id: item.id,
     title: item.title.slice(0, 120),
     trainer: (item.trainer ?? "").slice(0, 100),
     class_type: item.class_type ?? null,

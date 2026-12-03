@@ -49,12 +49,23 @@ const inFlightGetRequests = new Map<string, Promise<unknown>>();
 // Week 14: short-lived cache for reads so switching between admin tabs does not
 // wait for the slow free server again. Any change (POST/PUT/PATCH/DELETE)
 // clears it, so the next read is always fresh after the user edits something.
-const READ_CACHE_TTL_MS = 60_000;
+const READ_CACHE_TTL_MS = 30_000;
 const readCache = new Map<string, { savedAt: number; data: unknown }>();
-const UNCACHED_READ_PATHS = ["/api/notifications"];
+// Only slowly-changing public reference data is cached. Availability, payments,
+// memberships, user records, bookings, attendance and notifications stay fresh.
+const CACHEABLE_READ_PATHS = [
+  /^\/api\/branches$/,
+  /^\/api\/trainers$/,
+  /^\/api\/membership-plans$/,
+  /^\/api\/trainers\/\d+\/branches$/,
+];
+let readCacheEpoch = 0;
 
 export function clearReadCache(): void {
+  readCacheEpoch += 1;
   readCache.clear();
+  // A new read after a mutation must not join a pre-mutation request.
+  inFlightGetRequests.clear();
 }
 
 class ApiError extends Error {
@@ -119,7 +130,7 @@ function request<T>(path: string, token?: string, init: RequestInit = {}): Promi
   // React StrictMode and adjacent pages can request the same read at once.
   // Share only the in-flight request; mutations always cause a fresh read.
   const key = `${token ?? "public"}:${path}`;
-  const cacheable = !UNCACHED_READ_PATHS.some((prefix) => path.startsWith(prefix));
+  const cacheable = CACHEABLE_READ_PATHS.some((pattern) => pattern.test(path));
   const cached = cacheable ? readCache.get(key) : undefined;
   if (cached && Date.now() - cached.savedAt < READ_CACHE_TTL_MS) {
     return Promise.resolve(cached.data as T);
@@ -127,11 +138,14 @@ function request<T>(path: string, token?: string, init: RequestInit = {}): Promi
   const existing = inFlightGetRequests.get(key);
   if (existing) return existing as Promise<T>;
 
+  const requestEpoch = readCacheEpoch;
   const pending = performReadWithRetry<T>(path, token, init);
   inFlightGetRequests.set(key, pending);
   if (cacheable) {
     void pending.then((data) => {
-      readCache.set(key, { savedAt: Date.now(), data });
+      // A GET started before a write may finish afterward. Do not let it
+      // restore the stale value that clearReadCache deliberately removed.
+      if (requestEpoch === readCacheEpoch) readCache.set(key, { savedAt: Date.now(), data });
     }).catch(() => undefined);
   }
   void pending.finally(() => {
