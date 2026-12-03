@@ -2832,18 +2832,21 @@ def class_reviews(class_id: int, db: DbSession) -> list[ClassReviewOut]:
 
 @router.get("/api/me/reviewable-classes", response_model=list[ReviewableClassOut])
 def reviewable_classes(db: DbSession, user: PgCurrentUser) -> list[ReviewableClassOut]:
-    _require_table(db, "class_reviews")
+    _require_tables(db, "class_reviews", "class_attendance")
     member = _member_required(db, user)
     now = datetime.now(timezone.utc)
     rows = db.scalars(
         select(PgBooking)
         .join(PgClass, PgClass.id == PgBooking.gym_class_id)
+        # Only members who actually attended the class may leave feedback.
+        .join(PgClassAttendance, PgClassAttendance.booking_id == PgBooking.id)
         .options(
             joinedload(PgBooking.gym_class).joinedload(PgClass.trainer_record),
         )
         .where(
             PgBooking.member_id == member.id,
             _active_expression(),
+            PgClassAttendance.status == "attended",
             # Do not offer a review until the class has definitely finished.
             # Some legacy rows have no end_time; their completion cannot be
             # established safely, so they remain non-reviewable.
@@ -2877,7 +2880,7 @@ def save_class_review(
     db: DbSession,
     user: PgCurrentUser,
 ) -> ClassReviewOut:
-    _require_table(db, "class_reviews")
+    _require_tables(db, "class_reviews", "class_attendance")
     member = _member_required(db, user)
     booking = db.scalar(
         select(PgBooking).where(PgBooking.id == booking_id).with_for_update()
@@ -2894,6 +2897,9 @@ def save_class_review(
         or gym_class.ends_at >= _naive_utc(now)
     ):
         raise HTTPException(status_code=409, detail="A class can be reviewed after it has finished.")
+    attendance = db.get(PgClassAttendance, booking.id)
+    if attendance is None or attendance.status != "attended":
+        raise HTTPException(status_code=403, detail="Only members who attended this class can leave a review.")
     item = db.scalar(
         select(PgClassReview).where(PgClassReview.booking_id == booking.id).with_for_update()
     )
