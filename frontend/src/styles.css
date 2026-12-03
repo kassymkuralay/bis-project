@@ -858,37 +858,37 @@ button:focus-visible, input:focus-visible, textarea:focus-visible, select:focus-
 .guest-pass-page, .reviews-page { max-width: 900px; min-height: 60vh; margin: 0 auto; padding: 38px 0 60px; }
 .guest-pass-create-card { display: flex; align-items: center; justify-content: space-between; gap: 18px; margin: 20px 0 12px; }
 .guest-pass-create-card strong { color: var(--ink); font: 600 19px/1.2 var(--serif); }
-.guest-pass-create-card p { margin: 6px 0 0; color: #777e72; font-size: 12px; line-height: 1.5; }
+.guest-pass-create-card p { margin: 6px 0 0; color: #777e72; font-size: 13px; line-height: 1.5; }
 .guest-pass-code { display: flex; align-items: center; flex-wrap: wrap; gap: 10px; margin: 12px 0; padding: 15px; border: 1px solid #d9e1ce; background: #f4f7ef; }
-.guest-pass-code > span { flex-basis: 100%; color: #626d56; font-size: 12px; }
+.guest-pass-code > span { flex-basis: 100%; color: #626d56; font-size: 13px; }
 .guest-pass-code code { overflow-wrap: anywhere; color: var(--ink); font-size: 15px; font-weight: 700; letter-spacing: 1px; }
 .guest-pass-history { margin-top: 27px; }
 .guest-pass-history h3 { margin: 0 0 12px; color: var(--ink); font: 600 22px/1.2 var(--serif); }
 .guest-pass-list, .reviewable-class-list { display: grid; gap: 10px; }
 .guest-pass-row { display: flex; align-items: center; justify-content: space-between; gap: 15px; padding: 15px 17px; border: 1px solid var(--line); background: white; }
 .guest-pass-row > div { display: grid; gap: 5px; }
-.guest-pass-row strong { color: var(--ink); font-size: 12px; }
-.guest-pass-row > div span { color: #777e72; font-size: 11px; }
-.guest-pass-status { flex: 0 0 auto; padding: 5px 8px; border: 1px solid #dfe4d4; background: #f3f6ed; color: #52623c; font-size: 11px; }
+.guest-pass-row strong { color: var(--ink); font-size: 14px; }
+.guest-pass-row > div span { color: #777e72; font-size: 12px; }
+.guest-pass-status { flex: 0 0 auto; padding: 5px 8px; border: 1px solid #dfe4d4; background: #f3f6ed; color: #52623c; font-size: 12px; }
 .guest-pass-status.is-redeemed { background: #eeefe9; color: #62685d; }
 .guest-pass-status.is-expired { background: #f5e8e3; color: #875647; }
 .guest-pass-redeem-form { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 12px; align-items: end; }
-.guest-pass-redeem-form label, .reviewable-class-card label { display: grid; gap: 6px; color: #686f62; font-size: 12px; }
+.guest-pass-redeem-form label, .reviewable-class-card label { display: grid; gap: 6px; color: #686f62; font-size: 13px; }
 .guest-pass-redeem-form input, .reviewable-class-card select, .reviewable-class-card textarea { width: 100%; padding: 10px; border: 1px solid #e1e4dc; background: #fafbf8; color: var(--ink); font: inherit; }
 .reviewable-class-card { display: grid; gap: 12px; padding: 18px; border: 1px solid var(--line); background: white; }
 .reviewable-class-heading { display: flex; justify-content: space-between; gap: 12px; align-items: flex-start; }
 .reviewable-class-heading > div { display: grid; gap: 5px; }
 .reviewable-class-heading h3 { margin: 0; }
-.reviewable-class-heading span, .reviewable-class-heading small { color: #777e72; font-size: 11px; }
+.reviewable-class-heading span, .reviewable-class-heading small { color: #777e72; font-size: 12px; }
 .review-rating { flex: 0 0 auto; color: #9b7732 !important; letter-spacing: 2px; }
 .reviewable-class-card .outline-button { justify-self: start; }
 .class-reviews-preview { margin-top: 20px; padding-top: 17px; border-top: 1px solid var(--line); }
 .class-reviews-preview h3 { margin: 0 0 10px; color: var(--ink); font: 600 19px/1.2 var(--serif); }
 .class-reviews-list { display: grid; gap: 8px; max-height: 220px; overflow: auto; }
 .class-reviews-list article { padding: 10px 12px; background: #f8f9f5; }
-.class-reviews-list article > div { display: flex; justify-content: space-between; gap: 10px; color: var(--ink); font-size: 12px; }
+.class-reviews-list article > div { display: flex; justify-content: space-between; gap: 10px; color: var(--ink); font-size: 13px; }
 .class-reviews-list article > div span { color: #9b7732; letter-spacing: 1px; }
-.class-reviews-list article p, .class-reviews-note { margin: 6px 0 0; color: #6d7467; font-size: 12px; line-height: 1.45; white-space: pre-wrap; }
+.class-reviews-list article p, .class-reviews-note { margin: 6px 0 0; color: #6d7467; font-size: 13px; line-height: 1.45; white-space: pre-wrap; }
 @media (max-width: 900px) {
   .guest-pass-page, .reviews-page { padding: 28px 22px 42px; }
 }
@@ -1040,7 +1040,7 @@ button:focus-visible, input:focus-visible, textarea:focus-visible, select:focus-
 @media (max-width: 760px) {
   .checkout-page, .trainer-directory-page { padding: 28px 0 42px; }
   .checkout-layout { grid-template-columns: minmax(0, 1fr); }
-  .checkout-payment-card { order: -1; }
+  .checkout-payment-card { order: 0; }
   .trainer-directory-grid { grid-template-columns: minmax(0, 1fr); }
   .member-dashboard-summary-grid { grid-template-columns: minmax(0, 1fr); margin: -12px 0 32px; }
   .class-filter-row { grid-template-columns: repeat(2, minmax(0, 1fr)); }
@@ -1112,4 +1112,18 @@ button:focus-visible, input:focus-visible, textarea:focus-visible, select:focus-
   .member-attendance-row > .attendance-status { margin-left: auto; }
   .member-checkin-form { flex-basis: 100%; }
   .person-trainer-link { width: 100%; }
+}
+
+/* Readability adjustments limited to Banu's existing forms. */
+.guest-pass-page .page-section-heading p, .reviews-page .page-section-heading p,
+.recovery-page .page-section-heading p, .checkout-page .page-section-heading p { font-size: 14px; line-height: 1.6; }
+.guest-pass-page .outline-button, .guest-pass-page .submit-button,
+.reviews-page .outline-button, .recovery-page button, .checkout-page button { font-size: 13px; }
+.guest-pass-page .dashboard-empty { font-size: 14px; }
+.recovery-form label, .checkout-facts dt { font-size: 13px; color: #626b5c; }
+.recovery-form small, .checkout-method-option small, .payment-simulation-note { font-size: 12px; color: #626b5c; }
+.recovery-form input, .recovery-form select, .checkout-facts dd, .checkout-method-option strong { font-size: 14px; }
+@media (max-width: 640px) {
+  .recovery-form input, .recovery-form select, .guest-pass-redeem-form input,
+  .reviewable-class-card textarea, .promo-controls input { font-size: 16px; }
 }
