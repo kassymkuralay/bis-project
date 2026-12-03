@@ -67,6 +67,20 @@
   font-size: 0.8rem;
 }
 
+.payment-receipt {
+  margin: 14px 0;
+  padding: 16px 18px;
+  border: 1px solid var(--line, #dfe2d9);
+  background: #fff;
+  color: var(--ink, #283126);
+}
+.payment-receipt h3 { margin: 0 0 10px; font: 600 18px/1.25 var(--serif, Georgia, serif); }
+.payment-receipt dl { display: grid; gap: 7px; margin: 0; }
+.payment-receipt dl > div { display: flex; justify-content: space-between; gap: 12px; font-size: 12px; }
+.payment-receipt dt { color: #697164; }
+.payment-receipt dd { margin: 0; text-align: right; font-weight: 600; overflow-wrap: anywhere; }
+.payment-receipt .payment-receipt-total dd { color: #2e7d32; }
+
 .admin-payments-stats {
   display: flex;
   flex-wrap: wrap;

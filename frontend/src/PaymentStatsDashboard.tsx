@@ -191,7 +191,7 @@ export default function PaymentStatsDashboard(props: { token: string; language: 
                 <tbody>
                   {stats.revenue_by_day.filter((row) => row.count > 0).map((row) => (
                     <tr key={row.date}>
-                      <td>{formatLocalizedDate(new Date(row.date + "T00:00:00"), language, { dateStyle: "medium" })}</td>
+                      <td>{formatLocalizedDate(new Date(row.date + "T00:00:00+05:00"), language, { dateStyle: "medium" })}</td>
                       <td>{money(row.revenue)}</td>
                       <td>{row.count}</td>
                     </tr>
@@ -260,7 +260,7 @@ function DailyRevenueChart(props: {
   const plotHeight = height - top - bottom;
   const labelEvery = Math.ceil(data.length / 8);
   const shortDate = (value: string) =>
-    formatLocalizedDate(new Date(value + "T00:00:00"), language, { day: "numeric", month: "short" });
+    formatLocalizedDate(new Date(value + "T00:00:00+05:00"), language, { day: "numeric", month: "short" });
 
   return (
     <div className="payment-chart">

@@ -8,6 +8,10 @@ import type { messages } from "./i18n";
 import { formatLocalizedDate } from "./dateFormat";
 import { isVisaPaymentMethod, savedPaymentMethodLabel } from "./paymentMethodLabels";
 import { paymentErrorMessage } from "./paymentErrors";
+import PaymentReceipt from "./PaymentReceipt";
+import type { ReceiptPayment } from "./PaymentReceipt";
+import type { PaymentRecord } from "./types";
+import { receiptAmountsFromPersistedPayment } from "./receiptPricing";
 
 type Translations = typeof messages.en;
 
@@ -37,7 +41,7 @@ export default function CheckoutPage(props: {
   error: string;
   notice: string;
   onBack: () => void;
-  onPay: (choice: PaymentChoice, promo?: PromoQuote) => Promise<boolean>;
+  onPay: (choice: PaymentChoice, promo?: PromoQuote) => Promise<PaymentRecord | null>;
   onSignIn: () => void;
   onManagePaymentMethods: () => void;
 }) {
@@ -88,6 +92,7 @@ export default function CheckoutPage(props: {
   const [methodsError, setMethodsError] = useState("");
   const [selectedMethod, setSelectedMethod] = useState<PaymentChoice | "">("apple_pay");
   const [paid, setPaid] = useState(false);
+  const [receipt, setReceipt] = useState<{ payment: ReceiptPayment; originalAmount: string | number; discountAmount?: string | number } | null>(null);
   const [reloadMethods, setReloadMethods] = useState(0);
 
   useEffect(() => {
@@ -109,12 +114,19 @@ export default function CheckoutPage(props: {
     return () => { active = false; };
   }, [props.token, props.user?.role, reloadMethods]);
 
-  useEffect(() => { setPaid(false); }, [item?.id]);
+  useEffect(() => { setPaid(false); setReceipt(null); }, [item?.id]);
 
   async function pay() {
     if (selectedMethod === "" || promoBusy || promoUnapplied || paid || props.busy) return;
-    if (await props.onPay(selectedMethod, quote)) setPaid(true);
-    else if (quote) { setQuote(undefined); setPromoError("retry"); }
+    const appliedQuote = quote;
+    const payment = await props.onPay(selectedMethod, appliedQuote);
+    if (payment) {
+      setReceipt({
+        payment: { ...payment, payment_date: payment.paid_at || payment.created_at },
+        ...receiptAmountsFromPersistedPayment(payment.amount, appliedQuote),
+      });
+      setPaid(true);
+    } else if (appliedQuote) { setQuote(undefined); setPromoError("retry"); }
   }
 
   return (
@@ -131,6 +143,7 @@ export default function CheckoutPage(props: {
       {!props.user && <div className="message message-error" role="alert">{props.t.loginRequired}<button className="outline-button" type="button" onClick={props.onSignIn}>{props.t.login}</button></div>}
       {props.error && <div className="message message-error" role="alert" aria-atomic="true">{props.error}</div>}
       {props.notice && <div className="message message-success" role="status" aria-live="polite">{props.notice}</div>}
+      {receipt && <PaymentReceipt payment={receipt.payment} originalAmount={receipt.originalAmount} discountAmount={receipt.discountAmount} language={props.language} t={props.t} />}
       {props.loading ? <div className="dashboard-empty" role="status" aria-live="polite">{props.t.loading}</div> : !item ? (
         <div className="dashboard-empty"><strong>{props.t.checkoutClassMissing}</strong><button className="outline-button" type="button" onClick={props.onBack}>{props.t.browseClasses}</button></div>
       ) : (

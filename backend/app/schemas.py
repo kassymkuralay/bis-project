@@ -4,6 +4,7 @@ from decimal import Decimal
 from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field, SecretStr, field_validator, model_validator
+from app.time_utils import application_today
 
 
 RoleName = Literal["member", "trainer", "staff", "admin"]
@@ -46,7 +47,7 @@ class UserCreate(BaseModel):
     @field_validator("date_of_birth")
     @classmethod
     def valid_birth_date(cls, value: date) -> date:
-        if value > date.today():
+        if value > application_today():
             raise ValueError("Date of birth cannot be in the future.")
         return value
 
@@ -125,7 +126,7 @@ class ProfileUpdate(BaseModel):
     @field_validator("date_of_birth")
     @classmethod
     def valid_profile_birth_date(cls, value: date | None) -> date | None:
-        if value is not None and value > date.today():
+        if value is not None and value > application_today():
             raise ValueError("Date of birth cannot be in the future.")
         return value
 
@@ -456,6 +457,8 @@ class GymClassOut(BaseModel):
     remaining_capacity: int
     location: str
     price: Decimal = Decimal("3000.00")
+    average_rating: float | None = None
+    review_count: int = 0
     branch_id: int | None = None
     branch_name: str | None = None
     branch_address: str | None = None

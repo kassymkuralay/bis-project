@@ -3,6 +3,9 @@ import { ApiError, api } from "./api";
 import type { ClassReview, GymClass, Language, Membership, User } from "./types";
 import type { messages } from "./i18n";
 import { formatLocalizedDate } from "./dateFormat";
+import { almatyDateKey } from "./dateFormat";
+import { canCancelBooking } from "./bookingRules";
+import { membershipCoversClassDate } from "./membershipDates";
 
 type Translations = typeof messages.en;
 
@@ -49,27 +52,24 @@ export default function ClassDetailsModal(props: {
     : t.notAvailable;
   const canBook = !props.user || props.user.role === "member";
   const full = gymClass.remaining_capacity <= 0;
-  const classStarted = Number.isFinite(start.getTime()) && start.getTime() <= Date.now();
-  const classDay = Number.isFinite(start.getTime()) ? start.toISOString().slice(0, 10) : "";
+  const [bookingClock, setBookingClock] = useState(Date.now);
+  const startTimestamp = start.getTime();
+  useEffect(() => {
+    if (!Number.isFinite(startTimestamp) || startTimestamp <= Date.now()) {
+      setBookingClock(Date.now());
+      return;
+    }
+    const timer = window.setTimeout(() => setBookingClock(Date.now()), Math.max(1, startTimestamp - Date.now() + 1));
+    return () => window.clearTimeout(timer);
+  }, [startTimestamp]);
+  const classStarted = Number.isFinite(startTimestamp) && startTimestamp <= bookingClock;
+  const canCancel = canCancelBooking(gymClass.starts_at, bookingClock);
+  const classDay = Number.isFinite(start.getTime()) ? almatyDateKey(start) : "";
   const eligibleMemberships = useMemo(() => {
     if (!classDay || !gymClass.branch_id) return [];
-    return props.memberships.filter((membership) => {
-      if (membership.status !== "active") return false;
-      const currentPeriodCovers = Boolean(
-        membership.start_date && membership.end_date &&
-        membership.start_date <= classDay && membership.end_date >= classDay,
-      ) && (membership.access_scope === "all_branches" || membership.branch_id === gymClass.branch_id);
-      if (currentPeriodCovers) return true;
-      const effectiveOn = membership.scheduled_effective_on;
-      if (!effectiveOn || !membership.scheduled_plan_id || effectiveOn > classDay) return false;
-      const effective = new Date(`${effectiveOn}T00:00:00Z`);
-      effective.setUTCMonth(effective.getUTCMonth() + (membership.scheduled_duration_months ?? 0));
-      const scheduledEnd = effective.toISOString().slice(0, 10);
-      return scheduledEnd >= classDay && (
-        membership.scheduled_access_scope === "all_branches" ||
-        (membership.scheduled_access_scope === "single_branch" && membership.scheduled_branch_id === gymClass.branch_id)
-      );
-    });
+    return props.memberships.filter((membership) =>
+      membershipCoversClassDate(membership, classDay, gymClass.branch_id!),
+    );
   }, [classDay, gymClass.branch_id, props.memberships]);
 
   useEffect(() => { setConfirmingAction(null); }, [gymClass.id]);
@@ -136,7 +136,7 @@ export default function ClassDetailsModal(props: {
         </div>
         {props.loading && <div className="class-details-loading" role="status" aria-live="polite">{t.loading}</div>}
         {props.error && <div className="message message-error" role="alert">{props.error}<button type="button" className="text-button" onClick={props.onRetry}>{t.retry}</button></div>}
-        {props.booked ? <div className="class-booking-context is-confirmed" role="status">{t.statusBooked} · {t.alreadyBookedMessage}</div>
+      {props.booked ? <div className="class-booking-context is-confirmed" role="status">{t.statusBooked} · {t.alreadyBookedMessage}</div>
           : classStarted ? <div className="class-booking-context is-unavailable" role="status">{t.classAlreadyStarted}</div>
           : full ? <div className="class-booking-context is-unavailable" role="status">{t.full} · {t.classFullBookingUnavailable}</div>
             : selectedMembership ? <div className="class-booking-context is-covered" role="status">{t.membershipIncludedClass}: {selectedMembership.scheduled_effective_on && classDay >= selectedMembership.scheduled_effective_on ? selectedMembership.scheduled_plan_name : selectedMembership.plan_name}</div>
@@ -164,6 +164,11 @@ export default function ClassDetailsModal(props: {
         </dl>
         <section className="class-reviews-preview" aria-labelledby="class-reviews-title">
           <h3 id="class-reviews-title">{t.classReviews}</h3>
+          {(gymClass.review_count ?? 0) > 0 && gymClass.average_rating != null && <div className="class-rating-summary">
+            <span className="class-rating-stars" aria-label={`${t.averageRating}: ${gymClass.average_rating.toFixed(1)} / 5`} style={{ backgroundImage: `linear-gradient(90deg, #9b7732 ${Math.max(0, Math.min(100, gymClass.average_rating * 20))}%, #dfe2d9 ${Math.max(0, Math.min(100, gymClass.average_rating * 20))}%)` }}>★★★★★</span>
+            <strong>{gymClass.average_rating.toFixed(1)} / 5</strong>
+            <span>{t.totalReviews}: {gymClass.review_count}</span>
+          </div>}
           {reviewsLoading ? <p role="status">{t.loading}</p>
             : reviewsError ? <div className="class-reviews-error" role="alert"><p>{reviewsError}</p><button className="text-button" type="button" onClick={() => setReviewsReload((value) => value + 1)}>{t.retry}</button></div>
               : reviews.length ? <div className="class-reviews-list">{reviews.map((review) => <article key={review.id}>
@@ -177,8 +182,9 @@ export default function ClassDetailsModal(props: {
             type="button"
             className={`book-button ${props.booked ? "is-booked" : ""}`}
             onClick={continueBooking}
-            disabled={props.loading || props.busy || (full && !props.booked) || (!props.booked && (!priceKnown || classStarted))}
-          >{confirmingAction === "book" ? t.confirmBooking : confirmingAction === "cancel" ? t.confirmCancellation : props.booked ? t.cancel : classStarted ? t.classAlreadyStarted : !props.user ? t.signInToBook : selectedMembership || amount === 0 ? t.book : t.continueToPayment}<span aria-hidden="true">{props.booked ? "×" : "↗"}</span></button>}
+            disabled={props.loading || props.busy || (full && !props.booked) || (props.booked && !canCancel) || (!props.booked && (!priceKnown || classStarted))}
+          >{confirmingAction === "book" ? t.confirmBooking : confirmingAction === "cancel" ? t.confirmCancellation : props.booked && !canCancel ? t.cancellationUnavailableAfterStart : props.booked ? t.cancel : classStarted ? t.classAlreadyStarted : !props.user ? t.signInToBook : selectedMembership || amount === 0 ? t.book : t.continueToPayment}<span aria-hidden="true">{props.booked ? "×" : "↗"}</span></button>}
+          {props.booked && !canCancel && <p className="class-booking-context is-unavailable" role="status">{t.cancellationUnavailableAfterStart}</p>}
           <button type="button" className="outline-button" onClick={props.onClose}>{t.close}</button>
         </div>
         {confirmingAction && <div className="class-action-confirmation" role="status">

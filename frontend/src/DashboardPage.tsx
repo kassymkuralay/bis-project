@@ -5,7 +5,7 @@ import { notificationsTitle } from "./NotificationsPanel";
 import type { AppPage } from "./AppLayout";
 import type { messages } from "./i18n";
 import type { AuthMode, Booking, GymClass, Language, Membership, PaymentHistoryItem, Trainer, User } from "./types";
-import { formatLocalizedDate } from "./dateFormat";
+import { almatyDateKey, formatLocalizedDate } from "./dateFormat";
 
 type Translations = typeof messages.en;
 
@@ -313,7 +313,7 @@ export default function DashboardPage(props: DashboardPageProps) {
             <label>{props.authMode === "login" ? t.loginIdentifier : t.email}<input required type={props.authMode === "login" ? "text" : "email"} maxLength={150} value={props.authEmail} onChange={(event) => props.onAuthEmailChange(event.target.value)} placeholder={props.authMode === "login" ? undefined : "you@example.com"} autoComplete={props.authMode === "login" ? "username" : "email"} /></label>
             <label>{t.password}<input required minLength={props.authMode === "register" ? 10 : 1} maxLength={128} type="password" value={props.authPassword} onChange={(event) => props.onAuthPasswordChange(event.target.value)} autoComplete={props.authMode === "login" ? "current-password" : "new-password"} /></label>
             {props.authMode === "register" && <>
-              <label>{t.dateOfBirth}<input required type="date" value={props.authDateOfBirth} onChange={(event) => props.onAuthDateOfBirthChange(event.target.value)} max={new Date().toISOString().slice(0, 10)} autoComplete="bday" /></label>
+              <label>{t.dateOfBirth}<input required type="date" value={props.authDateOfBirth} onChange={(event) => props.onAuthDateOfBirthChange(event.target.value)} max={almatyDateKey(new Date())} autoComplete="bday" /></label>
               <label>{t.phoneNumber}<input type="tel" maxLength={30} value={props.authPhone} onChange={(event) => props.onAuthPhoneChange(event.target.value)} autoComplete="tel" /></label>
               <label>{t.gender}<select value={props.authGender} onChange={(event) => props.onAuthGenderChange(event.target.value)}><option value="">{t.genderOptional}</option><option value="female">{t.genderFemale}</option><option value="male">{t.genderMale}</option><option value="other">{t.genderOther}</option></select></label>
               <label className="consent-checkbox"><input type="checkbox" checked={props.authTermsAccepted} onChange={(event) => props.onAuthTermsAcceptedChange(event.target.checked)} required />{t.termsConsent}</label>

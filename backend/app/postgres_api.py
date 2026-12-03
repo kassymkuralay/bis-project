@@ -33,6 +33,7 @@ from starlette.concurrency import run_in_threadpool
 
 from app.promotions import promo_quote, checkout_amount
 from app.schemas import PromoQuoteInput, PromoClassCheckoutInput
+from app.time_utils import application_date, application_day_utc_bounds, application_today
 from app.auth import DbSession, read_token
 from app.postgres_models import (
     PgBranch,
@@ -375,7 +376,7 @@ def _membership_out(
     lifecycle_available: bool = False,
     today: date | None = None,
 ) -> MembershipOut:
-    current_day = today or date.today()
+    current_day = today or application_today()
     status_value = item.status
     if status_value == "active" and item.end_date and item.end_date < current_day:
         status_value = "expired"
@@ -563,7 +564,7 @@ def _refresh_membership_lifecycle(db: Session, member_id: int, today: date | Non
     """Apply due paid changes and emit one-time expiry notices without a worker service."""
     if not _membership_lifecycle_available(db):
         return False
-    current_day = today or date.today()
+    current_day = today or application_today()
     changed = _apply_due_membership_changes(db, member_id, current_day)
     active = db.scalars(
         select(PgMembership).where(
@@ -875,7 +876,7 @@ def _allow_recovery_request(db: Session, remote_host: str) -> bool:
 def _age_on(birth_date: date | None, today: date | None = None) -> int | None:
     if birth_date is None:
         return None
-    today = today or date.today()
+    today = today or application_today()
     return today.year - birth_date.year - ((today.month, today.day) < (birth_date.month, birth_date.day))
 
 
@@ -925,6 +926,8 @@ def _class_out(item: PgClass) -> GymClassOut:
         remaining_capacity=max(0, item.capacity - active_booking_count - pending_hold_count),
         location=(details.exact_location if details and details.exact_location else item.location),
         price=item.price,
+        average_rating=getattr(item, "_average_rating", None),
+        review_count=int(getattr(item, "_review_count", 0)),
         branch_id=details.branch_id if details else None,
         branch_name=branch.name if branch else None,
         branch_address=branch.address if branch else None,
@@ -965,6 +968,35 @@ def _attach_class_details(db: Session, rows: list[PgClass]) -> list[PgClass]:
         setattr(row, "_expansion_details", detail)
         setattr(row, "_expansion_branch", branches_by_id.get(detail.branch_id) if detail else None)
     return rows
+
+
+def _attach_class_review_summaries(db: Session, rows: list[PgClass]) -> None:
+    """Attach all-time review aggregates without limiting them to the preview list."""
+    if not rows:
+        return
+    for row in rows:
+        setattr(row, "_average_rating", None)
+        setattr(row, "_review_count", 0)
+    if not _table_exists(db, "class_reviews"):
+        return
+    summaries = db.execute(
+        select(
+            PgClassReview.class_id,
+            func.avg(PgClassReview.rating),
+            func.count(PgClassReview.id),
+        )
+        .where(PgClassReview.class_id.in_([row.id for row in rows]))
+        .group_by(PgClassReview.class_id)
+    ).all()
+    by_class = {
+        class_id: (float(average), int(count))
+        for class_id, average, count in summaries
+        if count
+    }
+    for row in rows:
+        average, count = by_class.get(row.id, (None, 0))
+        setattr(row, "_average_rating", average)
+        setattr(row, "_review_count", count)
 
 
 def _attach_pending_hold_counts(db: Session, rows: list[PgClass]) -> None:
@@ -1787,7 +1819,11 @@ def list_classes(
             or_(PgClass.title.ilike(pattern), PgTrainer.full_name.ilike(pattern))
         )
     if starts_on is not None:
-        statement = statement.where(func.date(PgClass.starts_at) == starts_on)
+        starts_at_utc, next_day_utc = application_day_utc_bounds(starts_on)
+        statement = statement.where(
+            PgClass.starts_at >= starts_at_utc,
+            PgClass.starts_at < next_day_utc,
+        )
     if trainer_id is not None:
         statement = statement.where(PgClass.trainer_id == trainer_id)
     if branch_id is not None or (class_type and class_type.strip()):
@@ -1799,6 +1835,7 @@ def list_classes(
             statement = statement.where(func.lower(PgClassDetails.class_type) == class_type.strip().casefold())
     start_order = PgClass.starts_at.desc() if sort == "desc" else PgClass.starts_at.asc()
     classes = _attach_class_details(db, list(db.scalars(statement.order_by(start_order, PgClass.id)).unique().all()))
+    _attach_class_review_summaries(db, classes)
     return [_class_out(item) for item in classes]
 
 
@@ -1856,6 +1893,7 @@ def get_class_details(class_id: int, db: DbSession) -> GymClassOut:
     item = _load_class(db, class_id)
     if item is None:
         raise HTTPException(status_code=404, detail="This class could not be found.")
+    _attach_class_review_summaries(db, [item])
     return _class_out(item)
 
 
@@ -2030,7 +2068,7 @@ def start_class_booking_checkout(
     if gym_class.price is None or gym_class.price <= 0:
         raise HTTPException(status_code=409, detail="This class does not require individual payment.")
     details = _class_metadata(db, class_id)
-    class_day = _utc(gym_class.starts_at).date()
+    class_day = application_date(_utc(gym_class.starts_at))
     if details is not None and _eligible_member_membership(db, member.id, class_day, details.branch_id):
         raise HTTPException(status_code=409, detail="This class is included in your membership. Book it without payment.")
     discounted_amount = checkout_amount(gym_class.price, payload.promo_code, payload.promo_expected_total)
@@ -2175,7 +2213,7 @@ def book_class(
         if class_details is None:
             raise HTTPException(status_code=409, detail="Class branch or membership plan information is unavailable.")
         covered, _covered_plan = _membership_covers_class_date(
-            db, membership, class_start.date(), class_details.branch_id
+            db, membership, application_date(class_start), class_details.branch_id
         )
         if not covered:
             if membership.status != "active" or membership.start_date is None or membership.end_date is None:
@@ -2189,7 +2227,7 @@ def book_class(
     else:
         if class_details is not None and _table_exists(db, "memberships"):
             eligible = _eligible_member_membership(
-                db, member.id, class_start.date(), class_details.branch_id
+                db, member.id, application_date(class_start), class_details.branch_id
             )
             if eligible is not None:
                 membership = eligible[0]
@@ -2287,12 +2325,21 @@ def _refund_booking_payments(db: Session, booking_id: int) -> None:
         )
 
 
+def _member_cancellation_is_open(class_start: datetime | None, now: datetime) -> bool:
+    """Members may cancel only strictly before the scheduled class start."""
+    start = _utc(class_start)
+    current = _utc(now)
+    return start is not None and current is not None and start > current
+
+
 @router.delete("/api/classes/{class_id}/booking", status_code=204)
 def cancel_booking(class_id: int, db: DbSession, user: PgCurrentUser) -> None:
     member = _member_required(db, user)
     gym_class = _load_class(db, class_id, lock=True)
     if gym_class is None:
         raise HTTPException(status_code=404, detail="This class could not be found.")
+    if not _member_cancellation_is_open(gym_class.starts_at, datetime.now(timezone.utc)):
+        raise HTTPException(status_code=409, detail="Bookings can only be cancelled before the class starts.")
     booking = db.scalar(
         select(PgBooking)
         .where(
@@ -3147,7 +3194,7 @@ def start_membership_checkout(
         branch_id = branch.id
     else:
         branch_id = None
-    today = datetime.now(timezone.utc).date()
+    today = application_today()
     if payload.operation_key:
         purchase_event_key = f"purchase:{payload.operation_key}"
         existing_event = db.scalar(
@@ -3240,7 +3287,7 @@ def cancel_membership(membership_id: int, db: DbSession, user: PgCurrentUser) ->
     member = _member_required(db, user)
     _refresh_membership_lifecycle(db, member.id)
     membership = _membership_for_member(db, membership_id, member.id)
-    today = datetime.now(timezone.utc).date()
+    today = application_today()
     if membership.status != "active" or membership.end_date is None or membership.end_date < today:
         raise HTTPException(status_code=409, detail="Only an unexpired membership can be cancelled.")
     if not _membership_cancelled(db, membership.id):
@@ -3278,7 +3325,7 @@ def reactivate_membership(membership_id: int, db: DbSession, user: PgCurrentUser
     member = _member_required(db, user)
     _refresh_membership_lifecycle(db, member.id)
     membership = _membership_for_member(db, membership_id, member.id)
-    today = datetime.now(timezone.utc).date()
+    today = application_today()
     if membership.status != "active" or membership.end_date is None or membership.end_date < today:
         raise HTTPException(status_code=409, detail="An expired membership must be purchased again.")
     if _membership_cancelled(db, membership.id):
@@ -3309,9 +3356,9 @@ def renew_membership(
         payment = db.get(PgPayment, existing.payment_id) if existing.payment_id else None
         return MembershipActionOut(
             membership_id=membership.id, action="renewed", payment_id=existing.payment_id,
-            amount=existing.amount, effective_on=existing.effective_on or date.today(), activated=True,
+            amount=existing.amount, effective_on=existing.effective_on or application_today(), activated=True,
         )
-    today = datetime.now(timezone.utc).date()
+    today = application_today()
     if membership.status not in {"active", "expired"}:
         raise HTTPException(status_code=409, detail="This membership cannot be renewed.")
     if _has_scheduled_membership_change(db, membership.id):
@@ -3373,7 +3420,7 @@ def preview_membership_change(
         current_plan.id, membership.access_scope, membership.branch_id
     ):
         raise HTTPException(status_code=409, detail="This is already your current membership plan.")
-    today = datetime.now(timezone.utc).date()
+    today = application_today()
     return _membership_change_preview(
         membership, current_plan, target_plan, target_branch_id, target_branch,
         today,
@@ -3402,7 +3449,7 @@ def change_membership_plan(
         return MembershipActionOut(
             membership_id=membership.id, action=action,
             payment_id=operation_event.payment_id, amount=operation_event.amount,
-            effective_on=operation_event.effective_on or date.today(), activated=action == "upgraded",
+            effective_on=operation_event.effective_on or application_today(), activated=action == "upgraded",
         )
     if _has_scheduled_membership_change(db, membership.id):
         raise HTTPException(status_code=409, detail="A plan change is already scheduled.")
@@ -3412,7 +3459,7 @@ def change_membership_plan(
     if current_plan is None:
         raise HTTPException(status_code=409, detail="Membership plan information is unavailable.")
     target_plan, target_branch_id, target_branch = _membership_target(db, payload.target_plan_id, payload.branch_id)
-    today = datetime.now(timezone.utc).date()
+    today = application_today()
     preview = _membership_change_preview(
         membership, current_plan, target_plan, target_branch_id, target_branch, today,
         _membership_remaining_term_months(db, membership, current_plan, today),

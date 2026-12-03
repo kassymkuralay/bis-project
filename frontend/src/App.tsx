@@ -37,6 +37,8 @@ const TrainerBranchesControl = lazy(() => import("./TrainerBranchesControl"));
 const GuestPassPage = lazy(() => import("./GuestPassPage"));
 const ReviewsPage = lazy(() => import("./ReviewsPage"));
 import { messages } from "./i18n";
+import { almatyDateKey, almatyDateTimeLocal, almatyDateTimeToUtcIso } from "./dateFormat";
+import { canCancelBooking } from "./bookingRules";
 import type {
   AuthResult,
   AuthMode,
@@ -50,6 +52,7 @@ import type {
   MyBookingPayment,
   PaymentChoice,
   PaymentHistoryItem,
+  PaymentRecord,
   Role,
   Trainer,
   TrainerDraft,
@@ -102,28 +105,11 @@ const emptyClass: ClassDraft = {
 };
 
 function localDateTime(isoDate: string): string {
-  const date = new Date(isoDate);
-  const pad = (value: number) => String(value).padStart(2, "0");
-  return (
-    date.getFullYear() +
-    "-" +
-    pad(date.getMonth() + 1) +
-    "-" +
-    pad(date.getDate()) +
-    "T" +
-    pad(date.getHours()) +
-    ":" +
-    pad(date.getMinutes())
-  );
+  return almatyDateTimeLocal(isoDate);
 }
 
 function localDateKey(isoDate: string): string {
-  const date = new Date(isoDate);
-  if (Number.isNaN(date.getTime())) return "";
-  const year = date.getFullYear();
-  const month = String(date.getMonth() + 1).padStart(2, "0");
-  const day = String(date.getDate()).padStart(2, "0");
-  return `${year}-${month}-${day}`;
+  return almatyDateKey(isoDate);
 }
 
 function profileValues(user: User) {
@@ -550,21 +536,25 @@ function App() {
     window.scrollTo({ top: 0, behavior: "smooth" });
   }
 
-  async function startClassCheckout(choice: PaymentChoice, promo?: PromoQuote): Promise<boolean> {
-    if (!token || !checkoutClass) return false;
+  async function startClassCheckout(choice: PaymentChoice, promo?: PromoQuote): Promise<PaymentRecord | null> {
+    if (!token || !checkoutClass) return null;
     setBusy(true);
     setCheckoutError("");
     setCheckoutNotice("");
     try {
-      await api.demoPayClass(token, checkoutClass.id, choice, promo);
-      setCheckoutNotice(t.demoPaymentSuccess);
-      await refresh();
+      let payment: PaymentRecord;
+      try {
+        payment = await api.demoPayClass(token, checkoutClass.id, choice, promo);
+      } catch (reason) {
+        setCheckoutError(errorMessage(reason, language));
+        return null;
+      }
+      // The checkout response confirms the transaction is persisted. A later
+      // refresh failure must not make a completed payment look unsuccessful.
+      try { await refresh(); } catch { /* The receipt remains authoritative; retry on the next page visit. */ }
       try { setCheckoutClass(await api.classDetails(checkoutClass.id)); }
       catch { /* Keep the class snapshot if the refresh is temporarily unavailable. */ }
-      return true;
-    } catch (reason) {
-      setCheckoutError(errorMessage(reason, language));
-      return false;
+      return payment;
     } finally {
       setBusy(false);
     }
@@ -1113,6 +1103,11 @@ function App() {
       return false;
     }
     const isCancellation = bookedClassIds.has(gymClass.id);
+    if (isCancellation && !canCancelBooking(gymClass.starts_at)) {
+      showError(t.cancellationUnavailableAfterStart);
+      showNotice("");
+      return false;
+    }
     setBusy(true);
     if (selectedClass?.id === gymClass.id) setClassDetailsError("");
     showError("");
@@ -1219,7 +1214,7 @@ function App() {
     try {
       const payload = {
         ...classDraft,
-        starts_at: new Date(classDraft.starts_at).toISOString(),
+        starts_at: almatyDateTimeToUtcIso(classDraft.starts_at),
       };
       if (editingClassId) await api.updateClass(token, editingClassId, payload);
       else await api.createClass(token, payload);
@@ -1747,7 +1742,7 @@ function App() {
                     />
                   </label>
                   {user.role === "member" && <>
-                    <label htmlFor="profile-dob">{t.dateOfBirth}<input id="profile-dob" type="date" max={new Date().toISOString().slice(0, 10)} value={profileDraft.date_of_birth} onChange={(event) => setProfileDraft((current) => ({ ...current, date_of_birth: event.target.value }))} disabled={profileBusy} /></label>
+                    <label htmlFor="profile-dob">{t.dateOfBirth}<input id="profile-dob" type="date" max={almatyDateKey(new Date())} value={profileDraft.date_of_birth} onChange={(event) => setProfileDraft((current) => ({ ...current, date_of_birth: event.target.value }))} disabled={profileBusy} /></label>
                     <label htmlFor="profile-phone">{t.phoneNumber}<input id="profile-phone" type="tel" maxLength={30} value={profileDraft.phone_number} onChange={(event) => setProfileDraft((current) => ({ ...current, phone_number: event.target.value }))} disabled={profileBusy} /></label>
                     <label htmlFor="profile-gender">{t.gender}<select id="profile-gender" value={profileDraft.gender} onChange={(event) => setProfileDraft((current) => ({ ...current, gender: event.target.value }))} disabled={profileBusy}><option value="">{t.genderOptional}</option><option value="female">{t.genderFemale}</option><option value="male">{t.genderMale}</option><option value="other">{t.genderOther}</option></select></label>
                   </>}
@@ -2171,6 +2166,7 @@ const apiErrorTranslations: Record<string, TranslationKey> = {
   "Select an active branch for this membership.": "errorSelectActiveBranch",
   "Use secure checkout before booking this paid class.": "errorSecureCheckoutRequired",
   "There is no active booking to cancel.": "errorNoActiveBooking",
+  "Bookings can only be cancelled before the class starts.": "cancellationUnavailableAfterStart",
   "Class fields cannot be empty.": "errorClassFieldsEmpty",
   "The current PostgreSQL classes table has no description or location columns. Those fields must remain empty until an approved additive metadata migration is applied.": "errorClassMetadataUnsupported",
   "The PostgreSQL trainers table has no description column.": "errorTrainerDescriptionUnsupported",

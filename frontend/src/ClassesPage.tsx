@@ -238,6 +238,10 @@ function ClassCard(props: {
           <span className={`class-status ${statusClass}`}>{statusLabel}</span>
         </div>
         {gymClass.class_type && <span className="class-type-tag">{gymClass.class_type}</span>}
+        {(gymClass.review_count ?? 0) > 0 && gymClass.average_rating != null && <div className="class-card-rating" aria-label={`${t.averageRating}: ${gymClass.average_rating.toFixed(1)} / 5, ${t.totalReviews}: ${gymClass.review_count}`}>
+          <span className="class-rating-stars" aria-hidden="true" style={{ backgroundImage: `linear-gradient(90deg, #9b7732 ${Math.max(0, Math.min(100, gymClass.average_rating * 20))}%, #dfe2d9 ${Math.max(0, Math.min(100, gymClass.average_rating * 20))}%)` }}>★★★★★</span>
+          <strong>{gymClass.average_rating.toFixed(1)}</strong><span>· {gymClass.review_count} {t.totalReviews.toLowerCase()}</span>
+        </div>}
         {gymClass.description?.trim() && <p>{gymClass.description}</p>}
         <div className="class-meta">
           <span className="class-trainer-meta"><span className="trainer-avatar">{gymClass.trainer.slice(0, 1).toUpperCase()}</span><span><small>{t.trainer}</small>{gymClass.trainer || t.notAvailable}</span></span><i />

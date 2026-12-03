@@ -606,6 +606,8 @@ button:focus-visible, input:focus-visible, textarea:focus-visible, select:focus-
 .clear-class-filters:disabled { opacity: .48; cursor: not-allowed; }
 .empty-clear-filters { margin-top: 2px; }
 .classes-page .class-list { margin-top: 3px; }
+.class-card-rating { display: flex; flex-wrap: wrap; align-items: center; gap: 5px; margin: 4px 0 2px; color: #697164; font-size: 11px; }
+.class-card-rating strong { color: var(--ink); font-size: 12px; }
 .classes-page .schedule-foot { margin-top: 28px; }
 .bookings-page { min-height: 60vh; }
 .member-payments-page { max-width: 1070px; min-height: 60vh; margin: 0 auto; padding: 38px 0 60px; }
@@ -884,6 +886,9 @@ button:focus-visible, input:focus-visible, textarea:focus-visible, select:focus-
 .reviewable-class-card .outline-button { justify-self: start; }
 .class-reviews-preview { margin-top: 20px; padding-top: 17px; border-top: 1px solid var(--line); }
 .class-reviews-preview h3 { margin: 0 0 10px; color: var(--ink); font: 600 19px/1.2 var(--serif); }
+.class-rating-summary { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin: 0 0 12px; color: #697164; font-size: 12px; }
+.class-rating-stars { background-clip: text; -webkit-background-clip: text; color: transparent; letter-spacing: 1px; }
+.class-rating-summary strong { color: var(--ink); }
 .class-reviews-list { display: grid; gap: 8px; max-height: 220px; overflow: auto; }
 .class-reviews-list article { padding: 10px 12px; background: #f8f9f5; }
 .class-reviews-list article > div { display: flex; justify-content: space-between; gap: 10px; color: var(--ink); font-size: 13px; }

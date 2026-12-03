@@ -1,10 +1,12 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { FormEvent } from "react";
 import { api, ApiError } from "./api";
-import type { Branch, Language, Membership, MembershipChangePreview, MembershipEventType, MembershipHistoryItem, MembershipPlan, MembershipScope, PaymentChoice, SavedPaymentMethod, User } from "./types";
+import type { Branch, Language, Membership, MembershipChangePreview, MembershipEventType, MembershipHistoryItem, MembershipPlan, MembershipScope, PaymentChoice, PaymentHistoryItem, SavedPaymentMethod, User } from "./types";
 import type { messages } from "./i18n";
 import { isVisaPaymentMethod, savedPaymentMethodLabel } from "./paymentMethodLabels";
 import { paymentErrorMessage } from "./paymentErrors";
+import { formatLocalizedDate } from "./dateFormat";
+import PaymentReceipt from "./PaymentReceipt";
 
 type T = typeof messages.en;
 type PlanDraft = { plan_name: string; description: string; price: number; duration_months: number; access_scope: MembershipScope; is_active: boolean };
@@ -19,6 +21,7 @@ export default function MembershipsPage(props: { token: string; user: User | nul
   const [memberships, setMemberships] = useState<Membership[]>([]);
   const [history, setHistory] = useState<MembershipHistoryItem[]>([]);
   const [historyError, setHistoryError] = useState("");
+  const [paymentReceipt, setPaymentReceipt] = useState<PaymentHistoryItem | null>(null);
   const [paymentMethods, setPaymentMethods] = useState<SavedPaymentMethod[]>([]);
   const [paymentMethodChoice, setPaymentMethodChoice] = useState<PaymentChoice | "">("apple_pay");
   const [branches, setBranches] = useState<Branch[]>([]);
@@ -42,6 +45,15 @@ export default function MembershipsPage(props: { token: string; user: User | nul
       : `${Date.now()}-${Math.random().toString(36).slice(2)}-${Math.random().toString(36).slice(2)}`;
     operationKeys.current.set(key, created);
     return created;
+  };
+  const loadReceipt = async (paymentId: number | null | undefined) => {
+    if (!paymentId) return null;
+    try {
+      return (await api.paymentHistory(props.token)).find((item) => item.id === paymentId) ?? null;
+    } catch {
+      // The transaction remains successful even if the receipt read is briefly unavailable.
+      return null;
+    }
   };
   const load = useCallback(async () => {
     setLoading(true);
@@ -90,28 +102,33 @@ export default function MembershipsPage(props: { token: string; user: User | nul
       setError(props.t.selectSavedPaymentMethod);
       return;
     }
-    setBusy(true); setError(""); setNotice("");
+    setBusy(true); setError(""); setNotice(""); setPaymentReceipt(null);
     try {
       const branchId = plan.access_scope === "single_branch" ? Number(branchChoice[plan.id] || 0) || null : null;
       const paymentChoice = Number(plan.price) > 0 ? paymentMethodChoice as PaymentChoice : null;
       const operationKey = getOperationKey(`purchase:${plan.id}`);
       const result = await api.startMembershipCheckout(props.token, plan.id, branchId, paymentChoice, operationKey);
       operationKeys.current.delete(`purchase:${plan.id}`);
+      if (result.payment_id) setPaymentReceipt(await loadReceipt(result.payment_id));
       setNotice(Number(plan.price) > 0 && result.activated ? props.t.demoMembershipPaymentSuccess : props.t.membershipStatusActive);
-      await load();
-      await props.onPurchaseCompleted?.();
+      try {
+        await load();
+        await props.onPurchaseCompleted?.();
+      } catch { /* Do not turn a completed purchase into a payment error if refresh fails. */ }
     } catch (reason) { setError(paymentErrorMessage(reason, props.t)); }
     finally { setBusy(false); }
   }
 
   async function mutateMembership(run: () => Promise<unknown>, success: string) {
-    setBusy(true); setError(""); setNotice("");
+    setBusy(true); setError(""); setNotice(""); setPaymentReceipt(null);
     try {
       await run();
       setNotice(success);
       setChangePreview(null);
-      await load();
-      await props.onPurchaseCompleted?.();
+      try {
+        await load();
+        await props.onPurchaseCompleted?.();
+      } catch { /* The mutation already succeeded; keep its success message authoritative. */ }
     } catch (reason) {
       setNotice("");
       setError(paymentErrorMessage(reason, props.t));
@@ -217,6 +234,7 @@ export default function MembershipsPage(props: { token: string; user: User | nul
     </div>
     {error && <div className="message message-error" role="alert">{error}<button className="text-button" type="button" onClick={() => void load()}>{props.t.retry}</button></div>}
     {notice && <div className="message message-success" role="status">{notice}</div>}
+    {paymentReceipt && <PaymentReceipt payment={paymentReceipt} language={props.language} t={props.t} />}
     {props.user?.role === "member" && <div className="payment-simulation-note" role="note">{props.t.simulatedPaymentNotice}</div>}
     {props.user?.role === "member" && <article className="profile-page-card membership-single-session">
       <div><h3>{props.t.membershipSingleSessionTitle}</h3><p>{props.t.membershipSingleSessionHint}</p></div>
@@ -265,7 +283,7 @@ export default function MembershipsPage(props: { token: string; user: User | nul
     </section>}
     {props.user?.role === "member" && <section className="membership-activity" aria-labelledby="membership-activity-title"><h3 id="membership-activity-title">{props.t.membershipHistory}</h3>
       {historyError && <div className="message message-error" role="alert">{historyError}<button type="button" className="text-button" onClick={() => void load()}>{props.t.retry}</button></div>}
-      {loading ? <div className="dashboard-empty" role="status">{props.t.loading}</div> : history.length === 0 ? <div className="dashboard-empty">{props.t.membershipHistoryEmpty}</div> : <div className="membership-event-list">{history.map((event) => <article className="membership-event-row" key={event.id}><div><strong>{historyLabels[event.event_type]}</strong><span>{event.plan_name}</span><small>{event.effective_on || (event.created_at ? new Date(event.created_at).toLocaleDateString(locale(props.language)) : props.t.notAvailable)}</small></div><div>{Number(event.amount) > 0 ? <strong>{money(event.amount, props.language)}</strong> : <span>—</span>}{event.payment_method && <small>{event.payment_method}</small>}</div></article>)}</div>}
+      {loading ? <div className="dashboard-empty" role="status">{props.t.loading}</div> : history.length === 0 ? <div className="dashboard-empty">{props.t.membershipHistoryEmpty}</div> : <div className="membership-event-list">{history.map((event) => <article className="membership-event-row" key={event.id}><div><strong>{historyLabels[event.event_type]}</strong><span>{event.plan_name}</span><small>{event.effective_on || (event.created_at ? formatLocalizedDate(new Date(event.created_at), props.language, { dateStyle: "medium" }) : props.t.notAvailable)}</small></div><div>{Number(event.amount) > 0 ? <strong>{money(event.amount, props.language)}</strong> : <span>—</span>}{event.payment_method && <small>{event.payment_method}</small>}</div></article>)}</div>}
     </section>}
     <section className="membership-plan-section" aria-labelledby="membership-plans-title"><div className="membership-section-title"><h3 id="membership-plans-title">{props.t.membershipPlans}</h3><span>{plans.length}</span></div>
       {loading ? <div className="dashboard-empty" role="status">{props.t.loading}</div> : plans.length === 0 ? <div className="dashboard-empty">{props.t.noPlans}</div> : <div className="expansion-card-grid">

@@ -32,6 +32,8 @@ export interface GymClass {
   remaining_capacity: number;
   location: string;
   price?: string | number;
+  average_rating?: number | null;
+  review_count?: number;
   branch_id?: number | null;
   branch_name?: string | null;
   branch_address?: string | null;

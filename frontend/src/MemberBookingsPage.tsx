@@ -4,6 +4,7 @@ import type { Booking, BookingHistoryItem, Language } from "./types";
 import type { MemberAttendance } from "./types";
 import type { messages } from "./i18n";
 import { formatLocalizedDate } from "./dateFormat";
+import { canCancelBooking, classCompletionTimestamp } from "./bookingRules";
 import { api } from "./api";
 import { attendanceTranslationKey, localizedAttendanceError, memberCanCheckIn } from "./trainerAttendance";
 
@@ -34,6 +35,10 @@ function startTime(booking: Booking) {
   return Number.isFinite(value) ? value : 0;
 }
 
+function completionTime(booking: Booking) {
+  return classCompletionTimestamp(booking.gym_class.starts_at, booking.gym_class.ends_at) ?? 0;
+}
+
 function latestHistoryByBooking(history: BookingHistoryItem[]) {
   const ordered = [...history].sort((first, second) => {
     const firstTime = Date.parse(first.created_at ?? "") || 0;
@@ -56,6 +61,7 @@ export default function MemberBookingsPage(props: MemberBookingsPageProps) {
   const [checkInSuccess, setCheckInSuccess] = useState<Record<number, string>>({});
   const [checkingIn, setCheckingIn] = useState<number | null>(null);
   const [attendanceReload, setAttendanceReload] = useState(0);
+  const [bookingClock, setBookingClock] = useState(Date.now);
   const attendanceLoaded = useRef(false);
   const loadAttendance = useCallback(async () => {
     if (!attendanceLoaded.current) setAttendanceLoading(true);
@@ -74,6 +80,18 @@ export default function MemberBookingsPage(props: MemberBookingsPageProps) {
     const timer = window.setInterval(() => void loadAttendance(), 30_000);
     return () => window.clearInterval(timer);
   }, [loadAttendance, attendanceReload]);
+  useEffect(() => {
+    const nextCompletion = props.bookings
+      .map((booking) => completionTime(booking))
+      .filter((completion) => completion > bookingClock)
+      .sort((first, second) => first - second)[0];
+    if (nextCompletion === undefined) return;
+    const timer = window.setTimeout(
+      () => setBookingClock(Date.now()),
+      Math.max(1, nextCompletion - Date.now() + 1),
+    );
+    return () => window.clearTimeout(timer);
+  }, [props.bookings, bookingClock]);
   async function submitCheckIn(event: FormEvent<HTMLFormElement>, item: MemberAttendance) {
     event.preventDefault();
     const code = checkInCodes[item.booking_id] ?? "";
@@ -97,11 +115,11 @@ export default function MemberBookingsPage(props: MemberBookingsPageProps) {
   }
   const activeIds = useMemo(() => new Set(props.bookings.map((booking) => booking.id)), [props.bookings]);
   const latestHistory = useMemo(() => latestHistoryByBooking(props.historyBookings), [props.historyBookings]);
-  const now = Date.now();
-  const upcoming = props.bookings.filter((booking) => booking.status !== "cancelled" && startTime(booking) >= now).sort((a, b) => startTime(a) - startTime(b));
+  const now = bookingClock;
+  const upcoming = props.bookings.filter((booking) => booking.status !== "cancelled" && completionTime(booking) > now).sort((a, b) => startTime(a) - startTime(b));
   const completed = [
-    ...props.bookings.filter((booking) => booking.status !== "cancelled" && startTime(booking) < now),
-    ...latestHistory.filter((booking) => !activeIds.has(booking.booking_id) && ["booked", "confirmed"].includes(booking.status) && startTime(booking) < now),
+    ...props.bookings.filter((booking) => booking.status !== "cancelled" && completionTime(booking) <= now),
+    ...latestHistory.filter((booking) => !activeIds.has(booking.booking_id) && ["booked", "confirmed"].includes(booking.status) && completionTime(booking) <= now),
   ].sort((a, b) => startTime(b) - startTime(a));
   const cancelled = latestHistory.filter((booking) => !activeIds.has(booking.booking_id) && booking.status === "cancelled").sort((a, b) => startTime(b) - startTime(a));
   const bookingTotal = new Set([...props.bookings.map((booking) => booking.id), ...props.historyBookings.map((booking) => booking.booking_id)]).size;
@@ -158,7 +176,7 @@ export default function MemberBookingsPage(props: MemberBookingsPageProps) {
       {props.loading ? <div className="dashboard-empty" role="status" aria-live="polite">{t.loading}</div> : (
         <section className="booking-tab-panel" role="tabpanel" aria-label={tabs.find((tab) => tab.key === activeTab)?.label}>
           {activeTab === "upcoming" && (upcoming.length ? <div className="dashboard-booking-list">
-            {upcoming.map((booking) => <BookingCard key={booking.id} booking={booking} language={props.language} t={t} busy={props.busy} onCancel={() => props.onCancel(booking)} />)}
+            {upcoming.map((booking) => <BookingCard key={booking.id} booking={booking} language={props.language} t={t} busy={props.busy} onCancel={canCancelBooking(booking.gym_class.starts_at, now) ? () => props.onCancel(booking) : undefined} />)}
           </div> : <div className="dashboard-empty"><strong>{t.noUpcomingBookings}</strong><span>{bookingTotal === 0 ? t.noBookingsHint : t.noUpcomingHint}</span><button className="dashboard-empty-link" type="button" onClick={props.onBrowseClasses}>{t.browseClasses}<span aria-hidden="true">↗</span></button></div>)}
 
           {activeTab === "completed" && (props.historyLoading ? <div className="dashboard-empty" role="status">{t.loading}</div> : props.historyError ? <div className="message message-error" role="alert">{props.historyError}<button type="button" className="text-button" onClick={props.onRetry}>{t.retry}</button></div> : completed.length ? <div className="dashboard-booking-list">

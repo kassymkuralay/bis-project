@@ -81,6 +81,7 @@ export default function MemberPaymentsPage(props: {
                   <div className="payment-history-class">
                     <strong>{item.membership_name || item.class_title || props.t.notAvailable}</strong>
                     <span>{item.payment_date ? formatLocalizedDate(new Date(item.payment_date), props.language, { dateStyle: "medium", timeStyle: "short" }) : props.t.notAvailable}</span>
+                    <small>{props.t.paymentId}: {item.id}</small>
                   </div>
                   <div><small>{props.t.paymentAmount}</small><strong>{item.amount} {item.currency || props.t.notAvailable}</strong></div>
                   <div><small>{props.t.paymentMethod}</small><strong>{method}</strong></div>
