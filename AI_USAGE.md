@@ -49,8 +49,13 @@ I did not run any migrations on the shared Supabase database, and I never put pa
 | Claude | Restricting class reviews to members marked as attended: server check with 403 error, error message in `ReviewsPage.tsx`, EN/RU/KZ translations, backend test case | Applied the changes line by line in the GitHub editor and reviewed the diff in PR #16 |
 | Claude | Structuring test case documents (weeks 10–12, 36 test cases) and explaining Git workflow (branch, pull request, Vercel "Deployment was blocked") | Ran every test case on the real site myself and recorded actual results; worked in branch `aihanym-att` and opened PR #16 |
 
-### 24B031673
+### 24B031673 — Profile, password recovery, guest passes, promo codes and class reviews
 
 | AI tool | Used for | What I checked or changed |
 |---|---|---|
-| _to fill_ | | |
+| ChatGPT / OpenAI Codex | Understanding the existing project and preparing promo code and class review changes | Integrated the AI-assisted changes, checked the changed files in my branch and ran the frontend build locally. |
+| ChatGPT / OpenAI Codex | Reviewing payment amounts and password recovery | Integrated fixes for receipts showing the original price after a discount and for expired recovery locks. The assistant ran regression tests in an isolated environment. |
+| ChatGPT / OpenAI Codex | Guest Pass loading, recovery messages and form readability | Integrated the loading correction, localized recovery messages, larger labels and mobile checkout layout adjustments. Checked that the production build passed. |
+| ChatGPT | Git workflow and troubleshooting | Checked my Git author name and verified email, committed as my own account, pushed banu-check-fixes and opened a pull request for review. |
+
+The assistant reported 75 backend and 27 frontend tests passing during my earlier review, plus browser checks against an isolated test database. These are earlier results, separate from the team's later test totals. I did not independently repeat the backend/browser tests or verify the live Supabase write flows. Local account testing was blocked because my frontend could not reach the backend. I did not run migrations on the shared Supabase database.
