@@ -29,11 +29,16 @@ Each member fills in their own rows (student ID, no names).
 | OpenAI Codex | Schedule performance optimization | Checked backend/app/postgres_api.py, backend/app/database.py, frontend/src/api.ts, and their regression tests. The recorded schedule timing improved from 18.1 seconds to 1.70–1.86 seconds for warm requests; I also checked that retries and caching did not make booking or private member data stale. |
 | OpenAI Codex | Team integration, testing, and deployment preparation | Reviewed teammate changes, resolved integration issues, and ran the backend and frontend tests, TypeScript typecheck, production build, Python compile check, and git diff checks. I also checked public health/readiness and frontend connectivity. I did not perform live PostgreSQL write-path testing for this release. |
 
-### 24B032145
+### 24B032145 – Data & Database
 
-| AI tool | Used for | What I checked or changed |
-|---|---|---|
-| _to fill_ | | |
+| Task | AI tool | What AI gave me | What I checked or changed |
+|---|---|---|---|
+| Database schema and ER diagram (users, classes, bookings, payments, memberships) | Claude | Draft SQL tables, keys and notes on normalization | Ran the SQL in DataGrip, checked primary and foreign keys and that each booking links one member to one class session; renamed some columns to match our backend models |
+| Payment statistics API (`backend/app/payment_stats.py`) | Claude | Draft FastAPI endpoint with totals, revenue by day, method and source | Made it read-only and admin-only; checked the numbers against the payments table (total 56,500 ₸, 8 paid payments, average 7,063 ₸); fixed dates shown in UTC instead of local time |
+| Payment dashboard page (`frontend/src/PaymentStatsDashboard.tsx`) | Claude | React component with KPI cards, 7/30/90-day filter and bar chart | Tested on the live site; found that days with no payments were painted black and fixed it (PR #11); added a table view and EN/RU/KK texts |
+| Admin page speed and fixes (PR #15) | Claude | Short read cache in `api.ts`, background loading of admin pages, Notifications loading fix | Checked that any create, update or delete clears the cache so old data is not shown; checked that Refresh buttons always load new data; did not change backend or the database |
+
+I did not run any migrations on the shared Supabase database, and I never put passwords or keys in the repository.
 
 ### 24B032148
 
