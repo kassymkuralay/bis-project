@@ -40,11 +40,14 @@ Each member fills in their own rows (student ID, no names).
 
 I did not run any migrations on the shared Supabase database, and I never put passwords or keys in the repository.
 
-### 24B032148
+### 24B032148 — Testing, Analytics & Integration
 
 | AI tool | Used for | What I checked or changed |
 |---|---|---|
-| _to fill_ | | |
+| Claude | Helped me connect class reviews to the attendance journal in `reviewable_classes` and `save_class_review` | Made the changes myself and checked how reviews and attendance work in the code and on the site |
+| Claude | Code for the class attendance journal (Mark present / Undo mark, access only for the class trainer and the admin) and site design (favicon, card hover, page fade-in, Back to top button in EN/RU/KZ, reduced-motion support) | Ran the frontend tests and checked the buttons and animations in the browser |
+| Claude | Restricting class reviews to members marked as attended: server check with 403 error, error message in `ReviewsPage.tsx`, EN/RU/KZ translations, backend test case | Applied the changes line by line in the GitHub editor and reviewed the diff in PR #16 |
+| Claude | Structuring test case documents (weeks 10–12, 36 test cases) and explaining Git workflow (branch, pull request, Vercel "Deployment was blocked") | Ran every test case on the real site myself and recorded actual results; worked in branch `aihanym-att` and opened PR #16 |
 
 ### 24B031673
 
