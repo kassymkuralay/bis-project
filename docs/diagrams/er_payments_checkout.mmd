@@ -1,0 +1,80 @@
+%% Report-ready domain view of the canonical PostgreSQL schema in er.mmd.
+%% Fields keep their physical public-schema names; PK/FK/UK markers are shown.
+%% FK notes include target table/column for links crossing into companion domains.
+%% Domain: Payments and checkout
+erDiagram
+    classes ||--o{ bookings : scheduled_for
+    members ||--o{ bookings : makes
+    members ||--o{ payments : pays
+    bookings |o--o{ payments : charged_for
+    members ||--o{ class_booking_holds : holds
+    classes ||--o{ class_booking_holds : reserves
+    payments ||--o| class_booking_holds : checkout
+    members ||--o{ payment_methods : saves
+    members ||--o{ booking_events : booking_history
+    classes ||--o{ booking_events : class_history
+    bookings ||--o{ booking_events : state_history
+
+    payments {
+    integer payment_id PK
+    integer member_id FK "members.member_id"
+    integer booking_id FK "nullable; bookings.booking_id"
+    numeric amount
+    varchar currency
+    varchar payment_method "nullable"
+    varchar payment_status
+    varchar transaction_reference UK "nullable"
+    timestamp payment_date "nullable"
+    timestamp created_at "nullable"
+    }
+    payment_methods {
+    integer payment_method_id PK
+    integer member_id FK "members.member_id"
+    varchar provider
+    varchar provider_customer_reference "nullable"
+    varchar provider_method_reference UK
+    varchar brand "nullable"
+    varchar last4 "nullable"
+    boolean is_active
+    timestamp created_at
+    }
+    bookings {
+    integer booking_id PK
+    integer member_id FK "members.member_id"
+    integer class_id FK "classes.class_id"
+    varchar booking_status
+    }
+    booking_events {
+    integer event_id PK
+    varchar event_key UK
+    integer booking_id FK "bookings.booking_id"
+    integer member_id FK "members.member_id"
+    integer class_id FK "classes.class_id"
+    varchar status
+    timestamptz occurred_at "nullable for unknown historic times"
+    }
+    classes {
+    integer class_id PK
+    varchar class_name
+    timestamp start_time
+    timestamp end_time "nullable"
+    integer capacity
+    numeric price
+    integer trainer_id FK "nullable; trainers.trainer_id"
+    }
+    class_booking_holds {
+    integer hold_id PK
+    integer member_id FK "members.member_id"
+    integer class_id FK "classes.class_id"
+    integer payment_id FK UK "payments.payment_id"
+    varchar status
+    timestamptz expires_at
+    timestamptz created_at
+    }
+    members {
+    integer member_id PK
+    integer user_id FK UK "users.user_id"
+    varchar full_name
+    varchar email UK
+    timestamp created_at
+    }

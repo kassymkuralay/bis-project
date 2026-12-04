@@ -1,0 +1,98 @@
+%% Report-ready domain view of the canonical PostgreSQL schema in er.mmd.
+%% Fields keep their physical public-schema names; PK/FK/UK markers are shown.
+%% FK notes include target table/column for links crossing into companion domains.
+%% Domain: Attendance and reviews
+erDiagram
+    trainers ||--o{ classes : teaches
+    classes ||--|| class_details : details
+    branches ||--o{ class_details : hosts
+    classes ||--o{ bookings : scheduled_for
+    members ||--o{ bookings : makes
+    classes ||--o| class_checkin_codes : has_code
+    bookings ||--o| class_attendance : attendance
+    trainers |o--o{ class_attendance : trainer_snapshot
+    bookings ||--o| class_reviews : review
+    members ||--o{ class_reviews : writes
+    classes ||--o{ class_reviews : receives
+    trainers |o--o{ class_reviews : trainer_snapshot
+
+    class_checkin_codes {
+    integer class_id PK, FK "classes.class_id"
+    varchar code "six numeric digits"
+    integer generated_by_user_id FK "nullable; users.user_id"
+    timestamptz generated_at
+    }
+    class_attendance {
+    integer booking_id PK, FK "bookings.booking_id"
+    integer trainer_id FK "nullable trainer snapshot; week17 migration"
+    varchar status
+    integer failed_attempts
+    timestamptz locked_until "nullable"
+    timestamptz checked_in_at "nullable"
+    timestamptz updated_at
+    }
+    class_reviews {
+    integer review_id PK
+    integer booking_id FK UK "bookings.booking_id"
+    integer member_id FK "members.member_id"
+    integer class_id FK "classes.class_id"
+    integer trainer_id FK "nullable trainer snapshot; week17 migration"
+    integer rating
+    text comment
+    timestamptz created_at
+    timestamptz updated_at
+    }
+    bookings {
+    integer booking_id PK
+    integer member_id FK "members.member_id"
+    integer class_id FK "classes.class_id"
+    varchar booking_status
+    }
+    classes {
+    integer class_id PK
+    varchar class_name
+    timestamp start_time
+    timestamp end_time "nullable"
+    integer capacity
+    numeric price
+    integer trainer_id FK "nullable; trainers.trainer_id"
+    }
+    trainers {
+    integer trainer_id PK
+    varchar full_name
+    varchar email UK
+    varchar specialization
+    integer experience_years "nullable"
+    varchar phone "nullable"
+    timestamp created_at "nullable"
+    }
+    members {
+    integer member_id PK
+    integer user_id FK UK "users.user_id"
+    varchar full_name
+    varchar email UK
+    timestamp created_at
+    }
+    branches {
+    integer branch_id PK
+    varchar branch_name UK
+    text description "nullable"
+    varchar address "nullable"
+    varchar city "nullable"
+    varchar phone "nullable"
+    text opening_hours "nullable"
+    jsonb facilities
+    boolean is_active
+    timestamp created_at
+    }
+    class_details {
+    integer class_id PK, FK "classes.class_id"
+    integer branch_id FK "branches.branch_id"
+    varchar class_type "nullable"
+    text description "nullable"
+    varchar difficulty_level "nullable"
+    varchar exact_location "nullable"
+    text what_to_bring "nullable"
+    text class_rules "nullable"
+    text cancellation_policy "nullable"
+    }

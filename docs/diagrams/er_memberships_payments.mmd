@@ -1,0 +1,101 @@
+%% Report-ready domain view of the canonical PostgreSQL schema in er.mmd.
+%% Fields keep their physical public-schema names; PK/FK/UK markers are shown.
+%% FK notes include target table/column for links crossing into companion domains.
+%% Domain: Membership lifecycle and branch access
+erDiagram
+    members ||--o{ memberships : owns
+    membership_plans ||--o{ memberships : plan
+    branches |o--o{ memberships : branch_access
+    memberships ||--o{ membership_booking_usage : covers
+    memberships ||--o{ membership_booking_event_links : linked_membership
+    memberships ||--o| membership_cancellation_state : cancellation_preference
+    memberships ||--o{ membership_plan_changes : changes
+    membership_plans ||--o{ membership_plan_changes : target_plan
+    branches |o--o{ membership_plan_changes : target_branch
+    memberships ||--o{ membership_events : history
+    membership_plans |o--o{ membership_events : plan_snapshot
+    branches |o--o{ membership_events : branch_snapshot
+
+    membership_plans {
+    integer plan_id PK
+    varchar plan_name UK
+    text description "nullable"
+    numeric price
+    integer duration_months
+    varchar access_scope
+    boolean is_active
+    timestamp created_at
+    }
+    memberships {
+    integer membership_id PK
+    integer member_id FK "members.member_id"
+    integer plan_id FK "membership_plans.plan_id"
+    integer branch_id FK "nullable; branches.branch_id"
+    varchar access_scope
+    date start_date "nullable"
+    date end_date "nullable"
+    varchar status
+    integer payment_id FK UK "nullable; payments.payment_id"
+    timestamp created_at
+    }
+    membership_cancellation_state {
+    integer membership_id PK, FK "memberships.membership_id"
+    boolean cancel_at_period_end
+    timestamp updated_at
+    }
+    membership_plan_changes {
+    integer plan_change_id PK
+    integer membership_id FK "memberships.membership_id"
+    integer target_plan_id FK "membership_plans.plan_id"
+    varchar target_access_scope
+    integer target_branch_id FK "nullable; branches.branch_id"
+    integer payment_id FK UK "nullable; payments.payment_id"
+    date effective_on
+    varchar status
+    varchar operation_key UK
+    timestamp created_at
+    timestamp updated_at
+    }
+    membership_events {
+    integer event_id PK
+    integer membership_id FK "memberships.membership_id"
+    varchar event_type
+    integer plan_id FK "nullable; membership_plans.plan_id"
+    varchar plan_name
+    varchar access_scope
+    integer branch_id FK "nullable; branches.branch_id"
+    numeric amount
+    integer payment_id FK "nullable; payments.payment_id"
+    date effective_on "nullable"
+    varchar event_key UK
+    timestamp created_at
+    }
+    membership_booking_usage {
+    integer booking_id PK, FK "bookings.booking_id"
+    integer membership_id FK "memberships.membership_id"
+    timestamp created_at
+    }
+    membership_booking_event_links {
+    integer event_id PK, FK "booking_events.event_id"
+    integer membership_id FK "memberships.membership_id"
+    varchar plan_name "nullable snapshot"
+    }
+    members {
+    integer member_id PK
+    integer user_id FK UK "users.user_id"
+    varchar full_name
+    varchar email UK
+    timestamp created_at
+    }
+    branches {
+    integer branch_id PK
+    varchar branch_name UK
+    text description "nullable"
+    varchar address "nullable"
+    varchar city "nullable"
+    varchar phone "nullable"
+    text opening_hours "nullable"
+    jsonb facilities
+    boolean is_active
+    timestamp created_at
+    }

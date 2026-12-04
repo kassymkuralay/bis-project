@@ -40,7 +40,7 @@ Members find, book, pay for and review gym classes; trainers mark attendance; ad
 | `backend/tests/`, `frontend/tests/` | Automated tests |
 | `backend/migrations/` | Reviewed SQL migrations for PostgreSQL |
 | `seed/` | Demo data and demo logins for local development |
-| `docs/` | Aim, objectives, competitors, SWOT, use-case and ER diagrams, requirements |
+| `docs/` | Project overview, use-case and architecture diagrams, complete 32-table ER reference, and readable A4 ER diagram set |
 | `AI_USAGE.md` | Which AI tools we used and what we checked |
 
 Secrets are never committed: copy `backend/.env.example` and `frontend/.env.example` and fill in your own values.

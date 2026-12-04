@@ -1,0 +1,64 @@
+%% Report-ready domain view of the canonical PostgreSQL schema in er.mmd.
+%% Fields keep their physical public-schema names; PK/FK/UK markers are shown.
+%% FK notes include target table/column for links crossing into companion domains.
+%% Domain: Member services and notifications
+erDiagram
+    users ||--o| members : has_profile
+    users ||--o{ notifications : receives
+    users ||--o{ feedback : submits
+    members ||--o{ payment_methods : saves
+    members ||--o{ guest_passes : owns
+    users |o--o{ guest_passes : redeemed_by
+
+    notifications {
+    integer notification_id PK
+    integer user_id FK "users.user_id"
+    varchar title
+    text message
+    varchar notification_type "nullable"
+    boolean is_read
+    timestamp created_at "nullable"
+    }
+    feedback {
+    integer feedback_id PK
+    integer user_id FK "users.user_id"
+    varchar category
+    varchar subject
+    text message
+    varchar status
+    timestamptz created_at
+    }
+    guest_passes {
+    integer pass_id PK
+    integer member_id FK "members.member_id"
+    varchar code_hash UK
+    timestamptz expires_at
+    timestamptz redeemed_at "nullable"
+    integer redeemed_by_user_id FK "nullable; users.user_id"
+    timestamptz created_at
+    }
+    payment_methods {
+    integer payment_method_id PK
+    integer member_id FK "members.member_id"
+    varchar provider
+    varchar provider_customer_reference "nullable"
+    varchar provider_method_reference UK
+    varchar brand "nullable"
+    varchar last4 "nullable"
+    boolean is_active
+    timestamp created_at
+    }
+    members {
+    integer member_id PK
+    integer user_id FK UK "users.user_id"
+    varchar full_name
+    varchar email UK
+    timestamp created_at
+    }
+    users {
+    integer user_id PK
+    varchar username UK
+    text password_hash
+    varchar role
+    integer trainer_id FK "nullable; unique; trainers.trainer_id"
+    }

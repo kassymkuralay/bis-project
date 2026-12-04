@@ -1,0 +1,123 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="297.0mm" height="210.0mm" viewBox="0 0 3508 2480">
+<rect width="100%" height="100%" fill="#fafbf8"/>
+<text x="80" y="78" font-family="Arial,sans-serif" font-weight="700" font-size="59px" fill="#384e3e">Membership lifecycle and branch access</text>
+<text x="80" y="125" font-family="Arial,sans-serif" font-size="38px" fill="#526052">A4 landscape · 300 dpi PNG export · fields are shown at 10 pt at print size · FK targets use physical PostgreSQL names</text>
+<path d="M 2882 1457 L 1754 507" stroke="#9daf97" stroke-opacity="0.28" stroke-width="3" fill="none"/>
+<path d="M 626 411 L 1754 507" stroke="#9daf97" stroke-opacity="0.28" stroke-width="3" fill="none"/>
+<path d="M 1754 1728 L 1754 507" stroke="#9daf97" stroke-opacity="0.28" stroke-width="3" fill="none"/>
+<path d="M 1754 507 L 1754 994" stroke="#9daf97" stroke-opacity="0.28" stroke-width="3" fill="none"/>
+<path d="M 1754 507 L 1754 1289" stroke="#9daf97" stroke-opacity="0.28" stroke-width="3" fill="none"/>
+<path d="M 1754 507 L 2882 315" stroke="#9daf97" stroke-opacity="0.28" stroke-width="3" fill="none"/>
+<path d="M 1754 507 L 2882 874" stroke="#9daf97" stroke-opacity="0.28" stroke-width="3" fill="none"/>
+<path d="M 626 411 L 2882 874" stroke="#9daf97" stroke-opacity="0.28" stroke-width="3" fill="none"/>
+<path d="M 1754 1728 L 2882 874" stroke="#9daf97" stroke-opacity="0.28" stroke-width="3" fill="none"/>
+<path d="M 1754 507 L 626 1090" stroke="#9daf97" stroke-opacity="0.28" stroke-width="3" fill="none"/>
+<path d="M 626 411 L 626 1090" stroke="#9daf97" stroke-opacity="0.28" stroke-width="3" fill="none"/>
+<path d="M 1754 1728 L 626 1090" stroke="#9daf97" stroke-opacity="0.28" stroke-width="3" fill="none"/>
+<rect x="80" y="180" width="1092" height="462" rx="14" fill="#ffffff" stroke="#8b9784" stroke-width="2"/>
+<path d="M 94 180 H 1158 Q 1172 180 1172 194 V 242 H 80 V 194 Q 80 180 94 180 Z" fill="#384e3e"/>
+<text x="96" y="223" font-family="Arial,sans-serif" font-weight="700" font-size="44px" fill="white">membership_plans</text>
+<text x="95" y="280" font-family="Arial,sans-serif" font-size="42px" fill="#75531b">integer plan_id [PK]</text>
+<text x="95" y="328" font-family="Arial,sans-serif" font-size="42px" fill="#28312a">varchar plan_name [UK]</text>
+<text x="95" y="376" font-family="Arial,sans-serif" font-size="42px" fill="#28312a">text description · nullable</text>
+<text x="95" y="424" font-family="Arial,sans-serif" font-size="42px" fill="#28312a">numeric price</text>
+<text x="95" y="472" font-family="Arial,sans-serif" font-size="42px" fill="#28312a">integer duration_months</text>
+<text x="95" y="520" font-family="Arial,sans-serif" font-size="42px" fill="#28312a">varchar access_scope</text>
+<text x="95" y="568" font-family="Arial,sans-serif" font-size="42px" fill="#28312a">boolean is_active</text>
+<text x="95" y="616" font-family="Arial,sans-serif" font-size="42px" fill="#28312a">timestamp created_at</text>
+<rect x="1208" y="180" width="1092" height="654" rx="14" fill="#ffffff" stroke="#8b9784" stroke-width="2"/>
+<path d="M 1222 180 H 2286 Q 2300 180 2300 194 V 242 H 1208 V 194 Q 1208 180 1222 180 Z" fill="#384e3e"/>
+<text x="1224" y="223" font-family="Arial,sans-serif" font-weight="700" font-size="44px" fill="white">memberships</text>
+<text x="1223" y="280" font-family="Arial,sans-serif" font-size="42px" fill="#75531b">integer membership_id [PK]</text>
+<text x="1223" y="328" font-family="Arial,sans-serif" font-size="42px" fill="#2a5e7a">integer member_id [FK] · members.member_id</text>
+<text x="1223" y="376" font-family="Arial,sans-serif" font-size="42px" fill="#2a5e7a">integer plan_id [FK] · membership_plans.plan_id</text>
+<text x="1223" y="424" font-family="Arial,sans-serif" font-size="42px" fill="#2a5e7a">integer branch_id [FK] → branches.branch_id ·</text>
+<text x="1223" y="472" font-family="Arial,sans-serif" font-size="42px" fill="#28312a">nullable</text>
+<text x="1223" y="520" font-family="Arial,sans-serif" font-size="42px" fill="#28312a">varchar access_scope</text>
+<text x="1223" y="568" font-family="Arial,sans-serif" font-size="42px" fill="#28312a">date start_date · nullable</text>
+<text x="1223" y="616" font-family="Arial,sans-serif" font-size="42px" fill="#28312a">date end_date · nullable</text>
+<text x="1223" y="664" font-family="Arial,sans-serif" font-size="42px" fill="#28312a">varchar status</text>
+<text x="1223" y="712" font-family="Arial,sans-serif" font-size="42px" fill="#2a5e7a">integer payment_id [FK, UK] →</text>
+<text x="1223" y="760" font-family="Arial,sans-serif" font-size="42px" fill="#28312a">payments.payment_id · nullable</text>
+<text x="1223" y="808" font-family="Arial,sans-serif" font-size="42px" fill="#28312a">timestamp created_at</text>
+<rect x="2336" y="180" width="1092" height="270" rx="14" fill="#ffffff" stroke="#8b9784" stroke-width="2"/>
+<path d="M 2350 180 H 3414 Q 3428 180 3428 194 V 242 H 2336 V 194 Q 2336 180 2350 180 Z" fill="#384e3e"/>
+<text x="2352" y="223" font-family="Arial,sans-serif" font-weight="700" font-size="44px" fill="white">membership_cancellation_state</text>
+<text x="2351" y="280" font-family="Arial,sans-serif" font-size="42px" fill="#75531b">integer membership_id [PK, FK] ·</text>
+<text x="2351" y="328" font-family="Arial,sans-serif" font-size="42px" fill="#28312a">memberships.membership_id</text>
+<text x="2351" y="376" font-family="Arial,sans-serif" font-size="42px" fill="#28312a">boolean cancel_at_period_end</text>
+<text x="2351" y="424" font-family="Arial,sans-serif" font-size="42px" fill="#28312a">timestamp updated_at</text>
+<rect x="2336" y="475" width="1092" height="798" rx="14" fill="#ffffff" stroke="#8b9784" stroke-width="2"/>
+<path d="M 2350 475 H 3414 Q 3428 475 3428 489 V 537 H 2336 V 489 Q 2336 475 2350 475 Z" fill="#384e3e"/>
+<text x="2352" y="518" font-family="Arial,sans-serif" font-weight="700" font-size="44px" fill="white">membership_plan_changes</text>
+<text x="2351" y="575" font-family="Arial,sans-serif" font-size="42px" fill="#75531b">integer plan_change_id [PK]</text>
+<text x="2351" y="623" font-family="Arial,sans-serif" font-size="42px" fill="#2a5e7a">integer membership_id [FK] ·</text>
+<text x="2351" y="671" font-family="Arial,sans-serif" font-size="42px" fill="#28312a">memberships.membership_id</text>
+<text x="2351" y="719" font-family="Arial,sans-serif" font-size="42px" fill="#2a5e7a">integer target_plan_id [FK] ·</text>
+<text x="2351" y="767" font-family="Arial,sans-serif" font-size="42px" fill="#28312a">membership_plans.plan_id</text>
+<text x="2351" y="815" font-family="Arial,sans-serif" font-size="42px" fill="#28312a">varchar target_access_scope</text>
+<text x="2351" y="863" font-family="Arial,sans-serif" font-size="42px" fill="#2a5e7a">integer target_branch_id [FK] → branches.branch_id</text>
+<text x="2351" y="911" font-family="Arial,sans-serif" font-size="42px" fill="#28312a">· nullable</text>
+<text x="2351" y="959" font-family="Arial,sans-serif" font-size="42px" fill="#2a5e7a">integer payment_id [FK, UK] →</text>
+<text x="2351" y="1007" font-family="Arial,sans-serif" font-size="42px" fill="#28312a">payments.payment_id · nullable</text>
+<text x="2351" y="1055" font-family="Arial,sans-serif" font-size="42px" fill="#28312a">date effective_on</text>
+<text x="2351" y="1103" font-family="Arial,sans-serif" font-size="42px" fill="#28312a">varchar status</text>
+<text x="2351" y="1151" font-family="Arial,sans-serif" font-size="42px" fill="#28312a">varchar operation_key [UK]</text>
+<text x="2351" y="1199" font-family="Arial,sans-serif" font-size="42px" fill="#28312a">timestamp created_at</text>
+<text x="2351" y="1247" font-family="Arial,sans-serif" font-size="42px" fill="#28312a">timestamp updated_at</text>
+<rect x="80" y="667" width="1092" height="846" rx="14" fill="#ffffff" stroke="#8b9784" stroke-width="2"/>
+<path d="M 94 667 H 1158 Q 1172 667 1172 681 V 729 H 80 V 681 Q 80 667 94 667 Z" fill="#384e3e"/>
+<text x="96" y="710" font-family="Arial,sans-serif" font-weight="700" font-size="44px" fill="white">membership_events</text>
+<text x="95" y="767" font-family="Arial,sans-serif" font-size="42px" fill="#75531b">integer event_id [PK]</text>
+<text x="95" y="815" font-family="Arial,sans-serif" font-size="42px" fill="#2a5e7a">integer membership_id [FK] ·</text>
+<text x="95" y="863" font-family="Arial,sans-serif" font-size="42px" fill="#28312a">memberships.membership_id</text>
+<text x="95" y="911" font-family="Arial,sans-serif" font-size="42px" fill="#28312a">varchar event_type</text>
+<text x="95" y="959" font-family="Arial,sans-serif" font-size="42px" fill="#2a5e7a">integer plan_id [FK] → membership_plans.plan_id ·</text>
+<text x="95" y="1007" font-family="Arial,sans-serif" font-size="42px" fill="#28312a">nullable</text>
+<text x="95" y="1055" font-family="Arial,sans-serif" font-size="42px" fill="#28312a">varchar plan_name</text>
+<text x="95" y="1103" font-family="Arial,sans-serif" font-size="42px" fill="#28312a">varchar access_scope</text>
+<text x="95" y="1151" font-family="Arial,sans-serif" font-size="42px" fill="#2a5e7a">integer branch_id [FK] → branches.branch_id ·</text>
+<text x="95" y="1199" font-family="Arial,sans-serif" font-size="42px" fill="#28312a">nullable</text>
+<text x="95" y="1247" font-family="Arial,sans-serif" font-size="42px" fill="#28312a">numeric amount</text>
+<text x="95" y="1295" font-family="Arial,sans-serif" font-size="42px" fill="#2a5e7a">integer payment_id [FK] → payments.payment_id ·</text>
+<text x="95" y="1343" font-family="Arial,sans-serif" font-size="42px" fill="#28312a">nullable</text>
+<text x="95" y="1391" font-family="Arial,sans-serif" font-size="42px" fill="#28312a">date effective_on · nullable</text>
+<text x="95" y="1439" font-family="Arial,sans-serif" font-size="42px" fill="#28312a">varchar event_key [UK]</text>
+<text x="95" y="1487" font-family="Arial,sans-serif" font-size="42px" fill="#28312a">timestamp created_at</text>
+<rect x="1208" y="859" width="1092" height="270" rx="14" fill="#ffffff" stroke="#8b9784" stroke-width="2"/>
+<path d="M 1222 859 H 2286 Q 2300 859 2300 873 V 921 H 1208 V 873 Q 1208 859 1222 859 Z" fill="#384e3e"/>
+<text x="1224" y="902" font-family="Arial,sans-serif" font-weight="700" font-size="44px" fill="white">membership_booking_usage</text>
+<text x="1223" y="959" font-family="Arial,sans-serif" font-size="42px" fill="#75531b">integer booking_id [PK, FK] · bookings.booking_id</text>
+<text x="1223" y="1007" font-family="Arial,sans-serif" font-size="42px" fill="#2a5e7a">integer membership_id [FK] ·</text>
+<text x="1223" y="1055" font-family="Arial,sans-serif" font-size="42px" fill="#28312a">memberships.membership_id</text>
+<text x="1223" y="1103" font-family="Arial,sans-serif" font-size="42px" fill="#28312a">timestamp created_at</text>
+<rect x="1208" y="1154" width="1092" height="270" rx="14" fill="#ffffff" stroke="#8b9784" stroke-width="2"/>
+<path d="M 1222 1154 H 2286 Q 2300 1154 2300 1168 V 1216 H 1208 V 1168 Q 1208 1154 1222 1154 Z" fill="#384e3e"/>
+<text x="1224" y="1197" font-family="Arial,sans-serif" font-weight="700" font-size="44px" fill="white">membership_booking_event_links</text>
+<text x="1223" y="1254" font-family="Arial,sans-serif" font-size="42px" fill="#75531b">integer event_id [PK, FK] · booking_events.event_id</text>
+<text x="1223" y="1302" font-family="Arial,sans-serif" font-size="42px" fill="#2a5e7a">integer membership_id [FK] ·</text>
+<text x="1223" y="1350" font-family="Arial,sans-serif" font-size="42px" fill="#28312a">memberships.membership_id</text>
+<text x="1223" y="1398" font-family="Arial,sans-serif" font-size="42px" fill="#28312a">varchar plan_name · nullable</text>
+<rect x="2336" y="1298" width="1092" height="318" rx="14" fill="#ffffff" stroke="#8b9784" stroke-width="2"/>
+<path d="M 2350 1298 H 3414 Q 3428 1298 3428 1312 V 1360 H 2336 V 1312 Q 2336 1298 2350 1298 Z" fill="#384e3e"/>
+<text x="2352" y="1341" font-family="Arial,sans-serif" font-weight="700" font-size="44px" fill="white">members</text>
+<text x="2351" y="1398" font-family="Arial,sans-serif" font-size="42px" fill="#75531b">integer member_id [PK]</text>
+<text x="2351" y="1446" font-family="Arial,sans-serif" font-size="42px" fill="#2a5e7a">integer user_id [FK, UK] · users.user_id</text>
+<text x="2351" y="1494" font-family="Arial,sans-serif" font-size="42px" fill="#28312a">varchar full_name</text>
+<text x="2351" y="1542" font-family="Arial,sans-serif" font-size="42px" fill="#28312a">varchar email [UK]</text>
+<text x="2351" y="1590" font-family="Arial,sans-serif" font-size="42px" fill="#28312a">timestamp created_at</text>
+<rect x="1208" y="1449" width="1092" height="558" rx="14" fill="#ffffff" stroke="#8b9784" stroke-width="2"/>
+<path d="M 1222 1449 H 2286 Q 2300 1449 2300 1463 V 1511 H 1208 V 1463 Q 1208 1449 1222 1449 Z" fill="#384e3e"/>
+<text x="1224" y="1492" font-family="Arial,sans-serif" font-weight="700" font-size="44px" fill="white">branches</text>
+<text x="1223" y="1549" font-family="Arial,sans-serif" font-size="42px" fill="#75531b">integer branch_id [PK]</text>
+<text x="1223" y="1597" font-family="Arial,sans-serif" font-size="42px" fill="#28312a">varchar branch_name [UK]</text>
+<text x="1223" y="1645" font-family="Arial,sans-serif" font-size="42px" fill="#28312a">text description · nullable</text>
+<text x="1223" y="1693" font-family="Arial,sans-serif" font-size="42px" fill="#28312a">varchar address · nullable</text>
+<text x="1223" y="1741" font-family="Arial,sans-serif" font-size="42px" fill="#28312a">varchar city · nullable</text>
+<text x="1223" y="1789" font-family="Arial,sans-serif" font-size="42px" fill="#28312a">varchar phone · nullable</text>
+<text x="1223" y="1837" font-family="Arial,sans-serif" font-size="42px" fill="#28312a">text opening_hours · nullable</text>
+<text x="1223" y="1885" font-family="Arial,sans-serif" font-size="42px" fill="#28312a">jsonb facilities</text>
+<text x="1223" y="1933" font-family="Arial,sans-serif" font-size="42px" fill="#28312a">boolean is_active</text>
+<text x="1223" y="1981" font-family="Arial,sans-serif" font-size="42px" fill="#28312a">timestamp created_at</text>
+<text x="80" y="2438" font-family="Arial,sans-serif" font-size="38px" fill="#4c594c">PK primary key · FK foreign key · UK unique constraint. Fields show cross-domain references as table.column.</text>
+</svg>

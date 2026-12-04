@@ -1,0 +1,110 @@
+%% Report-ready domain view of the canonical PostgreSQL schema in er.mmd.
+%% Fields keep their physical public-schema names; PK/FK/UK markers are shown.
+%% FK notes include target table/column for links crossing into companion domains.
+%% Domain: Branches, classes and bookings
+erDiagram
+    trainers ||--o{ classes : teaches
+    trainers ||--o{ trainer_branches : assigned_to
+    branches ||--o{ trainer_branches : hosts
+    classes ||--|| class_details : details
+    branches ||--o{ class_details : hosts
+    classes ||--o{ bookings : scheduled_for
+    members ||--o{ bookings : makes
+    members ||--o{ payments : pays
+    bookings |o--o{ payments : charged_for
+    members ||--o{ class_booking_holds : holds
+    classes ||--o{ class_booking_holds : reserves
+    payments ||--o| class_booking_holds : checkout
+    members ||--o{ booking_events : booking_history
+    classes ||--o{ booking_events : class_history
+    bookings ||--o{ booking_events : state_history
+
+    branches {
+    integer branch_id PK
+    varchar branch_name UK
+    text description "nullable"
+    varchar address "nullable"
+    varchar city "nullable"
+    varchar phone "nullable"
+    text opening_hours "nullable"
+    jsonb facilities
+    boolean is_active
+    timestamp created_at
+    }
+    trainers {
+    integer trainer_id PK
+    varchar full_name
+    varchar email UK
+    varchar specialization
+    integer experience_years "nullable"
+    varchar phone "nullable"
+    timestamp created_at "nullable"
+    }
+    trainer_branches {
+    integer trainer_id PK, FK "trainers.trainer_id"
+    integer branch_id PK, FK "branches.branch_id"
+    timestamp assigned_at
+    }
+    classes {
+    integer class_id PK
+    varchar class_name
+    timestamp start_time
+    timestamp end_time "nullable"
+    integer capacity
+    numeric price
+    integer trainer_id FK "nullable; trainers.trainer_id"
+    }
+    class_details {
+    integer class_id PK, FK "classes.class_id"
+    integer branch_id FK "branches.branch_id"
+    varchar class_type "nullable"
+    text description "nullable"
+    varchar difficulty_level "nullable"
+    varchar exact_location "nullable"
+    text what_to_bring "nullable"
+    text class_rules "nullable"
+    text cancellation_policy "nullable"
+    }
+    members {
+    integer member_id PK
+    integer user_id FK UK "users.user_id"
+    varchar full_name
+    varchar email UK
+    timestamp created_at
+    }
+    bookings {
+    integer booking_id PK
+    integer member_id FK "members.member_id"
+    integer class_id FK "classes.class_id"
+    varchar booking_status
+    }
+    booking_events {
+    integer event_id PK
+    varchar event_key UK
+    integer booking_id FK "bookings.booking_id"
+    integer member_id FK "members.member_id"
+    integer class_id FK "classes.class_id"
+    varchar status
+    timestamptz occurred_at "nullable for unknown historic times"
+    }
+    class_booking_holds {
+    integer hold_id PK
+    integer member_id FK "members.member_id"
+    integer class_id FK "classes.class_id"
+    integer payment_id FK UK "payments.payment_id"
+    varchar status
+    timestamptz expires_at
+    timestamptz created_at
+    }
+    payments {
+    integer payment_id PK
+    integer member_id FK "members.member_id"
+    integer booking_id FK "nullable; bookings.booking_id"
+    numeric amount
+    varchar currency
+    varchar payment_method "nullable"
+    varchar payment_status
+    varchar transaction_reference UK "nullable"
+    timestamp payment_date "nullable"
+    timestamp created_at "nullable"
+    }

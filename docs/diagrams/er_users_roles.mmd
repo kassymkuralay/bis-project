@@ -1,0 +1,81 @@
+%% Report-ready domain view of the canonical PostgreSQL schema in er.mmd.
+%% Fields keep their physical public-schema names; PK/FK/UK markers are shown.
+%% FK notes include target table/column for links crossing into companion domains.
+%% Domain: Users and roles
+erDiagram
+    users ||--o| members : has_profile
+    users |o--o| trainers : trainer_login_link
+    users ||--o| user_security : security_state
+    users ||--o{ password_reset_tokens : recovery
+    users ||--o| user_recovery : recovery_question
+    members ||--o| member_profile_details : profile_details
+    members ||--o| member_consents : consents
+
+    users {
+    integer user_id PK
+    varchar username UK
+    text password_hash
+    varchar role
+    integer trainer_id FK "nullable; unique; trainers.trainer_id"
+    }
+    members {
+    integer member_id PK
+    integer user_id FK UK "users.user_id"
+    varchar full_name
+    varchar email UK
+    timestamp created_at
+    }
+    trainers {
+    integer trainer_id PK
+    varchar full_name
+    varchar email UK
+    varchar specialization
+    integer experience_years "nullable"
+    varchar phone "nullable"
+    timestamp created_at "nullable"
+    }
+    member_profile_details {
+    integer member_id PK, FK "members.member_id"
+    date date_of_birth "nullable"
+    varchar phone_number "nullable"
+    varchar gender "nullable"
+    }
+    member_consents {
+    integer member_id PK, FK "members.member_id"
+    timestamp terms_accepted_at
+    varchar terms_policy_version
+    timestamp privacy_accepted_at
+    varchar privacy_policy_version
+    boolean marketing_opt_in
+    timestamp marketing_consented_at "nullable"
+    }
+    user_security {
+    integer user_id PK, FK "users.user_id"
+    integer session_version
+    timestamptz deactivated_at "nullable"
+    timestamptz updated_at
+    }
+    user_recovery {
+    integer user_id PK, FK "users.user_id"
+    varchar question_key
+    text answer_hash
+    integer failed_attempts
+    timestamptz locked_until "nullable"
+    timestamptz updated_at
+    }
+    password_reset_tokens {
+    varchar token_hash PK
+    integer user_id FK "users.user_id"
+    timestamptz expires_at
+    timestamptz used_at "nullable"
+    timestamptz created_at
+    }
+    recovery_request_limits {
+    varchar remote_key_hash PK
+    timestamptz window_started_at
+    integer request_count
+    }
+    revoked_tokens {
+    varchar jti PK
+    timestamptz expires_at
+    }
