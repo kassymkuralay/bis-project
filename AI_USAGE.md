@@ -21,7 +21,7 @@ Each member fills in their own rows (student ID, no names).
 
 | AI tool | Used for | What I checked or changed |
 |---|---|---|
-| _to fill_ | | |
+| ChatGPT and OpenAI Codex | Frontend and backend development; class search and filtering; booking and membership workflows; team integration; UI improvements; debugging; migration review; performance optimization; testing and deployment preparation | Manually checked role-based interfaces; reviewed booking and cancellation rules; corrected timezone logic; reviewed and applied approved Supabase migrations; fixed a PostgreSQL migration error; verified preservation of historical reviews; checked schedule performance improvements; and reviewed automated test results and deployment connectivity. I did not perform live PostgreSQL write-path testing for this release. |
 
 ### 24B032145
 
