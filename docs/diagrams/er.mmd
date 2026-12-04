@@ -1,0 +1,85 @@
+erDiagram
+  USERS ||--o| MEMBERS : "has profile"
+  TRAINERS |o--o{ USERS : "login of"
+  TRAINERS |o--o{ CLASSES : teaches
+  MEMBERS ||--o{ BOOKINGS : makes
+  CLASSES ||--o{ BOOKINGS : "is booked in"
+  MEMBERS ||--o{ PAYMENTS : pays
+  BOOKINGS |o--o{ PAYMENTS : "paid by"
+  BRANCHES ||--o{ CLASS_DETAILS : hosts
+  CLASSES ||--|| CLASS_DETAILS : "located in"
+  MEMBERSHIP_PLANS ||--o{ MEMBERSHIPS : defines
+  MEMBERS ||--o{ MEMBERSHIPS : owns
+  USERS ||--o{ NOTIFICATIONS : receives
+  BOOKINGS ||--o{ CLASS_REVIEWS : "reviewed in"
+
+  USERS {
+    int user_id PK
+    string email
+    string password_hash
+    string role
+    int trainer_id FK
+  }
+  MEMBERS {
+    int member_id PK
+    int user_id FK
+    string full_name
+  }
+  TRAINERS {
+    int trainer_id PK
+    string full_name
+    string specialty
+  }
+  CLASSES {
+    int class_id PK
+    string title
+    datetime starts_at
+    int capacity
+    int trainer_id FK
+  }
+  BOOKINGS {
+    int booking_id PK
+    int member_id FK
+    int class_id FK
+    string status
+  }
+  PAYMENTS {
+    int payment_id PK
+    int member_id FK
+    int booking_id FK
+    decimal amount
+    string status
+  }
+  BRANCHES {
+    int branch_id PK
+    string name
+    string address
+  }
+  CLASS_DETAILS {
+    int class_id PK, FK
+    int branch_id FK
+  }
+  MEMBERSHIP_PLANS {
+    int plan_id PK
+    string name
+    decimal price
+  }
+  MEMBERSHIPS {
+    int membership_id PK
+    int member_id FK
+    int plan_id FK
+    int branch_id FK
+  }
+  NOTIFICATIONS {
+    int notification_id PK
+    int user_id FK
+    string kind
+    bool is_read
+  }
+  CLASS_REVIEWS {
+    int review_id PK
+    int booking_id FK
+    int member_id FK
+    int class_id FK
+    int rating
+  }

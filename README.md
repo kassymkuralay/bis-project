@@ -1,5 +1,58 @@
 # Form & Field — Gym Booking System
 
+| | |
+|---|---|
+| **Lecture time** | Friday 13:00–16:00 |
+| **Group number and name** | 8 — CoreFive |
+| **Team number** | 8 |
+| **Project name** | Gym Booking System (Form & Field) |
+| **Live site** | https://bis-project-five.vercel.app |
+
+## Team
+
+| Student ID | GitHub username | My contribution |
+|---|---|---|
+| 24B032146 | [kassymkuralay](https://github.com/kassymkuralay) | Team lead, deployment (Vercel, Render, Supabase), class pages and filters, memberships and one-time sessions |
+| 24B032147 | [NazymKassymbay](https://github.com/NazymKassymbay) | Requirements, admin overview dashboard, notifications, AI support chat with personal class recommendations |
+| 24B032145 | [gu1nazz](https://github.com/gu1nazz) | Payments: payment history, status, amounts; admin payment statistics dashboard |
+| 24B032148 | [Aihanymk](https://github.com/Aihanymk) | Class feedback, attendance tracking (trainer check-in) |
+| 24B031673 | [banubajmahan35-art](https://github.com/banubajmahan35-art) | Profile, password reset/recovery, guest passes, promo codes, class reviews |
+
+## What the system does
+
+Members find, book, pay for and review gym classes; trainers mark attendance; administrators manage classes, users, bookings and payments. The interface works in **English, Russian and Kazakh**, and an **AI support chat** answers questions and recommends classes from the real schedule.
+
+### Demo components
+
+| Component | Status | Where in the code |
+|---|---|---|
+| 5+ functions: register/login, book and cancel a class, demo payment and receipts, memberships, notifications, attendance, reviews, AI support chat | Works | `backend/app/`, `frontend/src/` |
+| Multi-language (EN / RU / KK) | Works | [`frontend/src/i18n.ts`](frontend/src/i18n.ts) |
+| Search (classes by name/trainer, filters by date, trainer, type) | Works | [`frontend/src/ClassesPage.tsx`](frontend/src/ClassesPage.tsx), [`classTrainerFiltering.ts`](frontend/src/classTrainerFiltering.ts) |
+| Admin panel (overview, classes, users, bookings, payments) | Works | [`frontend/src/AdminOverview.tsx`](frontend/src/AdminOverview.tsx), [`backend/app/admin_overview.py`](backend/app/admin_overview.py), [`PaymentStatsDashboard.tsx`](frontend/src/PaymentStatsDashboard.tsx) |
+
+### Repository structure
+
+| Folder | What is inside |
+|---|---|
+| `frontend/src/` | React + TypeScript code (the website) |
+| `backend/app/` | FastAPI code (the API) |
+| `backend/tests/`, `frontend/tests/` | Automated tests |
+| `backend/migrations/` | Reviewed SQL migrations for PostgreSQL |
+| `seed/` | Demo data and demo logins for local development |
+| `docs/` | Aim, objectives, competitors, SWOT, use-case and ER diagrams, requirements |
+| `AI_USAGE.md` | Which AI tools we used and what we checked |
+
+Secrets are never committed: copy `backend/.env.example` and `frontend/.env.example` and fill in your own values.
+
+### Quick start with demo data
+
+After the backend setup below, run `python ../seed/seed_demo.py` from `backend/`, then log in as **aru@gym.kz / MemberDemo123!** (member) or **admin@gym.kz / AdminDemo123!** (admin). Demo accounts only, local SQLite only — see [`seed/README.md`](seed/README.md).
+
+---
+
+## Overview
+
 React + TypeScript + Vite frontend and FastAPI backend for members, trainers, staff, and administrators. The application includes class and branch browsing, class booking, simulated payments, memberships, trainer attendance/check-in, notifications, profile settings, and role-protected management pages.
 
 ## Local development

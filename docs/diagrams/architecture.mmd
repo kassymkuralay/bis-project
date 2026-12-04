@@ -1,0 +1,10 @@
+flowchart LR
+  browser["🖥️ Browser<br/>(member, trainer, admin)"]
+  fe["Frontend<br/>React + TypeScript + Vite<br/>hosted on Vercel"]
+  be["Backend REST API<br/>Python FastAPI + SQLAlchemy<br/>hosted on Render"]
+  db[("Database<br/>PostgreSQL on Supabase<br/>(SQLite for local dev)")]
+  gem["Google Gemini API<br/>(AI support chat)"]
+  browser -->|HTTPS| fe
+  fe -->|"JSON over HTTPS<br/>JWT Bearer token"| be
+  be -->|SQL| db
+  be -->|"HTTPS, key only on server"| gem
