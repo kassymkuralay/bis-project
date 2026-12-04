@@ -12,13 +12,13 @@ This project is prepared for a FastAPI service on Render, a Vite static site on 
 
 ## 2. Set up the Vercel project and obtain its origin
 
-1. After the team approves publishing the reviewed branch to the isolated GitHub repository, import it in Vercel and set **Root Directory** to `frontend`.
+1. Import the GitHub repository in Vercel, set **Production Branch** to `main`, and set **Root Directory** to `frontend`. Keep `kuralay` as the integration/review branch, not the production source.
 2. Set `npm run build` as the build command and `dist` as the output directory.
 3. Vercel can make the initial static build without `VITE_API_URL`; API-backed interactions will show a clear configuration error until the backend is ready. Copy the intended stable Vercel production origin for the backend CORS settings.
 
 ## 3. Deploy the backend on Render
 
-1. In Render, choose **New → Blueprint** and select the repository. Render reads the root `render.yaml` and creates the `gym-booking-api` web service.
+1. In Render, choose **New → Blueprint**, select the repository, and set the service's production branch to `main`. Render reads the root `render.yaml` and creates the `gym-booking-api` web service from `backend/`. Do not use `kuralay` as the production source.
 2. In the Render service environment, set the private values for `DATABASE_URL`, `JWT_SECRET_KEY`, `CORS_ORIGINS`, and `FRONTEND_BASE_URL`.
    - `DATABASE_URL`: SQLAlchemy URL in the form `postgresql+psycopg://<user>:<password>@<session-pooler-host>:5432/postgres?sslmode=require`. Use the Supabase session pooler, keep the real credentials only in Render's private environment settings, and do not use the old local PostgreSQL host. The `+psycopg` driver name is required because the backend installs psycopg 3, not psycopg2.
    - `JWT_SECRET_KEY`: newly generated production-only key, not a development or staging key.

@@ -105,4 +105,4 @@ The backend test suite sets an isolated SQLite test URL. It does not verify live
 
 ## Deployment
 
-See [DEPLOYMENT.md](DEPLOYMENT.md) for Render and Vercel configuration. Hosting credentials belong in the hosting provider's private environment settings, never in source code or frontend variables. Payments are simulated by the application; no external payment provider is configured by these deployment files.
+Production deployments use the main branch on both Render and Vercel. Render builds the FastAPI service from backend/ using render.yaml; Vercel builds the frontend from frontend/. The kuralay branch is for integration and review, not production deployment. See [DEPLOYMENT.md](DEPLOYMENT.md) for environment setup. Hosting credentials belong in the hosting provider's private environment settings, never in source code or frontend variables. Payments are simulated by the application; no external payment provider is configured by these deployment files.

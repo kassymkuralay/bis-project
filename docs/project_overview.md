@@ -36,6 +36,6 @@ Build a web system where members can find, book and pay for gym classes in a few
 - ER diagram: [diagrams/er.png](diagrams/er.png) (source: [er.mmd](diagrams/er.mmd))
 - Architecture: [diagrams/architecture.png](diagrams/architecture.png) (source: [architecture.mmd](diagrams/architecture.mmd))
 
-The ER diagram shows the main entities of the production PostgreSQL schema (`backend/app/postgres_models.py`); helper tables (event logs, check-in codes, plan changes, consents) are left out to keep it readable.
+The ER diagram lists the PostgreSQL tables, columns, primary keys, and foreign keys from `backend/app/postgres_models.py`, including attendance and the trainer snapshots added by `week17_trainer_review_ratings.sql`. Historical rows remain unattributed when the original trainer cannot be verified.
 
 See also: [Requirements.md](Requirements.md) (functional and non-functional requirements).

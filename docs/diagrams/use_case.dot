@@ -1,24 +1,95 @@
-// Use-case diagram: Form & Field Gym Booking System (render: dot -Tpng use_case.dot -o use_case.png)
+// Use-case diagram: Form & Field Gym Booking System.
+// Role permissions follow backend/app/postgres_api.py.
+// Render with: dot -Tpng use_case.dot -o use_case.png
 digraph usecase {
-  rankdir=LR; nodesep=0.25; ranksep=1.1; fontname="Helvetica";
-  node [fontname="Helvetica", fontsize=12]; edge [arrowhead=none, color="#555555"];
-  member [label="Member", shape=box, style="rounded,filled", fillcolor="#e9f3d0"];
-  subgraph cluster_sys {
-    label="Form & Field — Gym Booking System"; style="rounded"; color="#888888"; fontsize=14;
-    node [shape=ellipse, style=filled, fillcolor="#f4f5f0"];
-    uc1 [label="Register and log in"]; uc2 [label="Search and filter classes"];
-    uc3 [label="Book a class"]; uc4 [label="Cancel a booking"];
-    uc5 [label="Pay for a class (demo)"]; uc6 [label="Buy a membership"];
-    uc7 [label="Read notifications"]; uc8 [label="Ask AI support /\nget recommendations"];
-    uc9 [label="Review an attended class"]; uc10 [label="Mark attendance / check-in"];
-    uc11 [label="Manage classes\n(create, edit, delete)"]; uc12 [label="Manage users and roles"];
-    uc13 [label="View admin dashboard\nand payment statistics"];
+  rankdir=LR;
+  graph [fontname="Helvetica", fontsize=16, labelloc=t,
+         label="Form & Field — Gym Booking System", nodesep=0.35, ranksep=1.15,
+         bgcolor="white", pad=0.25, compound=true];
+  node [fontname="Helvetica", fontsize=11, margin="0.14,0.08"];
+  edge [fontname="Helvetica", fontsize=9, arrowhead=none, color="#65706a", penwidth=1.1];
+
+  guest [label="Guest", shape=box, style="rounded,filled", fillcolor="#eef3e7"];
+  member [label="Member", shape=box, style="rounded,filled", fillcolor="#e4efce"];
+  trainer [label="Trainer", shape=box, style="rounded,filled", fillcolor="#e4efce"];
+  staff [label="Staff", shape=box, style="rounded,filled", fillcolor="#e4efce"];
+  admin [label="Admin", shape=box, style="rounded,filled", fillcolor="#d7e7b8"];
+  gemini [label="Gemini AI (external service)", shape=box, style="rounded,dashed", fillcolor="#f7f7f4"];
+
+  subgraph cluster_system {
+    label="Application use cases"; style="rounded"; color="#89927f"; penwidth=1.2;
+    node [shape=ellipse, style="filled", fillcolor="#f6f7f3", color="#9da595"];
+
+    register [label="Register as a member"];
+    login [label="Log in"];
+    browse [label="Browse and search\nclasses and branches"];
+    class_detail [label="View class details\nand reviews"];
+    book [label="Book or cancel\na class"];
+    checkout [label="Pay for class or\nmembership (simulated)"];
+    own_history [label="View own bookings,\npayments and membership"];
+    profile [label="Manage own profile\nand account"];
+    notifications [label="View notifications"];
+    support [label="Use support chat\nand recommendations"];
+    checkin [label="Check in with\nclass code"];
+    review [label="Review an attended\nclass"];
+
+    trainer_schedule [label="View own schedule,\nparticipants and attendance"];
+    trainer_code [label="Generate/view check-in\ncode for own class"];
+    mark_attendance [label="Record attendance\nfor own class"];
+
+    manage_classes [label="Create and edit\nclasses"];
+    manage_trainers [label="Manage trainers and\nbranch assignments"];
+    manage_branches [label="Manage branches"];
+    manage_plans [label="Manage membership plans"];
+    view_attendance [label="View attendance\n(read-only for Staff)"];
+
+    admin_users [label="Manage users and roles"];
+    admin_overview [label="View admin overview,\nanalytics and payments"];
+    admin_attendance [label="Manage attendance and\ncheck-in codes"];
+    admin_feedback [label="Review feedback"];
   }
-  trainer [label="Trainer", shape=box, style="rounded,filled", fillcolor="#e9f3d0"];
-  admin [label="Admin / Staff", shape=box, style="rounded,filled", fillcolor="#e9f3d0"];
-  gemini [label="Gemini AI\n(external system)", shape=box, style="rounded,dashed"];
-  member -> {uc1 uc2 uc3 uc4 uc5 uc6 uc7 uc8 uc9};
-  {uc1 uc7 uc10} -> trainer;
-  {uc1 uc10 uc11 uc12 uc13} -> admin;
-  uc8 -> gemini [style=dashed, arrowhead=vee, label=" uses"];
+
+  guest -> register;
+  guest -> login;
+  guest -> browse;
+  guest -> class_detail;
+
+  member -> login;
+  member -> browse;
+  member -> class_detail;
+  member -> book;
+  member -> checkout;
+  member -> own_history;
+  member -> profile;
+  member -> notifications;
+  member -> support;
+  member -> checkin;
+  member -> review;
+
+  trainer -> login;
+  trainer -> trainer_schedule;
+  trainer -> trainer_code;
+  trainer -> mark_attendance;
+
+  staff -> login;
+  staff -> manage_classes;
+  staff -> manage_trainers;
+  staff -> manage_branches;
+  staff -> manage_plans;
+  staff -> view_attendance;
+
+  admin -> login;
+  admin -> manage_classes;
+  admin -> manage_trainers;
+  admin -> manage_branches;
+  admin -> manage_plans;
+  admin -> admin_users;
+  admin -> admin_overview;
+  admin -> admin_attendance;
+  admin -> admin_feedback;
+  admin -> view_attendance;
+
+  support -> gemini [style=dashed, arrowhead=vee, label="bounded AI request"];
+
+  {rank=same; guest; member; trainer; staff; admin}
 }
