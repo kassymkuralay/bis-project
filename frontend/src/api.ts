@@ -3,6 +3,7 @@ import type {
   AttendanceCheckInResult,
   AttendanceParticipant,
   Branch,
+  CatalogSearchResults,
   Booking,
   BookingHistoryItem,
   ClassDraft,
@@ -13,7 +14,8 @@ import type {
   AppNotification,
   FeedbackResult,
   GuestPass,
-  GuestPassRedemption,
+  GuestPassValidation,
+  AdminGuestPassRecord,
   ClassReview,
   ReviewableClass,
   GymClass,
@@ -224,6 +226,7 @@ export const api = {
     for (const [key, value] of Object.entries(query)) if (value) params.set(key, value);
     return request<GymClass[]>("/api/classes?" + params.toString());
   },
+  search: (query: string) => request<CatalogSearchResults>("/api/search?q=" + encodeURIComponent(query)),
   classDetails: (classId: number) => request<GymClass>("/api/classes/" + classId),
   trainers: () => request<Trainer[]>("/api/trainers"),
   branches: () => request<Branch[]>("/api/branches"),
@@ -238,12 +241,17 @@ export const api = {
     request<Trainer>("/api/trainers/" + trainerId, token, json("PATCH", draft)),
   deleteTrainer: (token: string, trainerId: number) =>
     request<void>("/api/trainers/" + trainerId, token, json("DELETE")),
-  book: (token: string, classId: number, membershipId?: number) =>
+  book: (token: string, classId: number, membershipId?: number, guestPassCode?: string) =>
     request<Booking>(
       "/api/classes/" + classId + "/book",
       token,
-      json("POST", membershipId ? { membership_id: membershipId } : {}),
+      json("POST", {
+        ...(membershipId ? { membership_id: membershipId } : {}),
+        ...(guestPassCode ? { guest_pass_code: guestPassCode } : {}),
+      }),
     ),
+  validateGuestPass: (token: string, classId: number, code: string) =>
+    request<GuestPassValidation>("/api/classes/" + classId + "/guest-pass/validate", token, json("POST", { code })),
   cancel: (token: string, classId: number) =>
     request<void>("/api/classes/" + classId + "/booking", token, json("DELETE")),
   bookings: (token: string) => request<Booking[]>("/api/me/bookings", token),
@@ -289,7 +297,7 @@ export const api = {
   markAllNotificationsRead: (token: string) => request<void>("/api/notifications/me/read-all", token, json("PATCH")),
   guestPasses: (token: string) => request<GuestPass[]>("/api/me/guest-passes", token),
   createGuestPass: (token: string) => request<GuestPass>("/api/me/guest-passes", token, json("POST")),
-  redeemGuestPass: (token: string, code: string) => request<GuestPassRedemption>("/api/guest-passes/redeem", token, json("POST", { code })),
+  adminGuestPasses: (token: string) => request<AdminGuestPassRecord[]>("/api/admin/guest-passes", token),
   reviewableClasses: (token: string) => request<ReviewableClass[]>("/api/me/reviewable-classes", token),
   saveClassReview: (token: string, bookingId: number, rating: number, comment: string) => request<ClassReview>("/api/me/bookings/" + bookingId + "/review", token, json("PUT", { rating, comment })),
   classReviews: (classId: number) => request<ClassReview[]>("/api/classes/" + classId + "/reviews"),

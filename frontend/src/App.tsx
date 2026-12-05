@@ -179,6 +179,7 @@ function App() {
   const previousLanguageRef = useRef(language);
   const classRequestIdRef = useRef(0);
   const peopleSearchRequestRef = useRef(0);
+  const searchResultSequenceRef = useRef(0);
   const loadedClassSearchRef = useRef<string | null>(null);
   const classRequestsRef = useRef(new Map<string, Promise<GymClass[]>>());
   languageRef.current = language;
@@ -212,6 +213,8 @@ function App() {
   const [trainerRoleDrafts, setTrainerRoleDrafts] = useState<Record<number, number | "">>({});
   const [authMode, setAuthMode] = useState<AuthMode>("login");
   const [search, setSearch] = useState("");
+  const [trainerOpenRequest, setTrainerOpenRequest] = useState<{ id: number; sequence: number } | null>(null);
+  const [branchFocusId, setBranchFocusId] = useState<number | null>(null);
   const [classDateFilter, setClassDateFilter] = useState("");
   const [classTrainerFilter, setClassTrainerFilter] = useState("");
   const [classTypeFilter, setClassTypeFilter] = useState("");
@@ -308,6 +311,14 @@ function App() {
     }, 1500);
     return () => window.clearTimeout(timer);
   }, [isAdmin]);
+  useEffect(() => {
+    if (!trainerOpenRequest || !isManager || page !== "trainers" || trainersLoading) return;
+    const target = document.getElementById(`managed-trainer-${trainerOpenRequest.id}`);
+    if (!target) return;
+    target.scrollIntoView({ behavior: "smooth", block: "center" });
+    target.focus({ preventScroll: true });
+    setTrainerOpenRequest(null);
+  }, [trainerOpenRequest, isManager, page, trainersLoading, trainers]);
   const classDraftTrainerId = useMemo(() => {
     if (classDraft.trainer_id !== null) return classDraft.trainer_id;
     const normalizedName = classDraft.trainer.trim().replace(/\s+/g, " ").toLocaleLowerCase();
@@ -372,7 +383,6 @@ function App() {
         { page: "attendance", label: t.staffAttendanceTitle, href: appPagePath.attendance, group: "management" },
         { page: "memberships", label: t.memberships, href: appPagePath.memberships, group: "management" },
         { ...notificationsItem, group: "activity" },
-        { page: "guestPass", label: t.guestPassTitle, href: appPagePath.guestPass, group: "activity" },
       ];
     }
     if (user?.role === "admin") {
@@ -1109,6 +1119,7 @@ function App() {
     gymClass: GymClass,
     feedbackArea: "schedule" | "dashboard" = "schedule",
     membershipId?: number,
+    guestPassCode?: string,
   ): Promise<boolean> {
     const showError = feedbackArea === "dashboard" ? setDashboardError : setError;
     const showNotice = feedbackArea === "dashboard" ? setDashboardNotice : setNotice;
@@ -1134,14 +1145,14 @@ function App() {
     try {
       if (isCancellation) {
         await api.cancel(token, gymClass.id);
-      } else if (!membershipId && Number(gymClass.price ?? 0) > 0) {
+      } else if (!membershipId && !guestPassCode && Number(gymClass.price ?? 0) > 0) {
         openCheckout(gymClass);
         return true;
       } else {
-        await api.book(token, gymClass.id, membershipId);
+        await api.book(token, gymClass.id, membershipId, guestPassCode);
       }
       showNotice(
-        (isCancellation ? t.cancellationSuccess : t.bookingSuccess) +
+        (isCancellation ? t.cancellationSuccess : guestPassCode ? t.guestPassBookingSuccess : t.bookingSuccess) +
           " " +
           gymClass.title +
           ".",
@@ -1168,15 +1179,15 @@ function App() {
     }
   }
 
-  function handleClassAction(gymClass: GymClass, membershipId?: number): Promise<boolean> {
+  function handleClassAction(gymClass: GymClass, membershipId?: number, guestPassCode?: string): Promise<boolean> {
     if (!user) return toggleBooking(gymClass);
     if (bookedClassIds.has(gymClass.id)) return toggleBooking(gymClass);
     const price = gymClass.price == null ? null : Number(gymClass.price);
-    if (membershipId == null && price != null && Number.isFinite(price) && price > 0) {
+    if (!guestPassCode && membershipId == null && price != null && Number.isFinite(price) && price > 0) {
       openCheckout(gymClass);
       return Promise.resolve(true);
     }
-    return toggleBooking(gymClass, "schedule", membershipId);
+    return toggleBooking(gymClass, "schedule", membershipId, guestPassCode);
   }
 
   function editClass(gymClass: GymClass) {
@@ -1494,6 +1505,18 @@ function App() {
         navigateToPage("dashboard", "account-card");
       }}
       onAccount={() => navigateToPage("profile")}
+      onSelectSearchClass={(gymClass) => {
+        navigateToPage("classes");
+        openClassDetails(gymClass);
+      }}
+      onSelectSearchTrainer={(trainerId) => {
+        setTrainerOpenRequest({ id: trainerId, sequence: ++searchResultSequenceRef.current });
+        navigateToPage("trainers");
+      }}
+      onSelectSearchBranch={(branchId) => {
+        setBranchFocusId(branchId);
+        navigateToPage("branches");
+      }}
     >
           {authBootstrapError && token && !user && !loading && (
             <div className="message message-error" role="alert">
@@ -1641,6 +1664,7 @@ function App() {
             language={language}
             t={t}
             readOnly={user ? !canManageAttendanceForRole(user.role) : true}
+            allowManualCorrections={user?.role === "admin"}
             title={t.staffAttendanceTitle}
             intro={t.staffAttendanceIntro}
           />
@@ -1714,6 +1738,8 @@ function App() {
           t={t}
           classes={classes}
           classesLoading={classesLoading}
+          focusBranchId={branchFocusId}
+          onBranchFocusHandled={() => setBranchFocusId(null)}
           onViewClasses={(branchId) => {
             setClassBranchFilter(String(branchId));
             setClassDateFilter("");
@@ -1734,6 +1760,8 @@ function App() {
             error={trainerError}
             language={language}
             t={t}
+            openTrainerRequest={trainerOpenRequest}
+            onTrainerRequestHandled={() => setTrainerOpenRequest(null)}
             onViewClass={(gymClass) => { navigateToPage("classes"); openClassDetails(gymClass); }}
             onRetry={() => void loadTrainers()}
             onBrowseTrainerClasses={(trainerId) => {
@@ -1929,7 +1957,7 @@ function App() {
             ) : (
               <div className="trainer-list">
                 {trainers.map((trainer) => (
-                  <article className="trainer-row" key={trainer.id}>
+                  <article className="trainer-row" id={`managed-trainer-${trainer.id}`} tabIndex={-1} key={trainer.id}>
                     <div className="trainer-initial" aria-hidden="true">{trainer.full_name.slice(0, 1).toUpperCase()}</div>
                     <div className="trainer-main">
                       <h2>{trainer.full_name}</h2>
@@ -2166,9 +2194,10 @@ function App() {
           loading={classDetailsLoading}
           error={classDetailsError}
           onRetry={() => void openClassDetailsById(selectedClass.id, selectedClass)}
+          token={token}
           onClose={() => setSelectedClass(null)}
-          onBook={(gymClass, membershipId) => {
-            void handleClassAction(gymClass, membershipId).then((success) => {
+          onBook={(gymClass, membershipId, guestPassCode) => {
+            void handleClassAction(gymClass, membershipId, guestPassCode).then((success) => {
               if (success) setSelectedClass(null);
             });
           }}
@@ -2201,7 +2230,14 @@ const apiErrorTranslations: Record<string, TranslationKey> = {
   "Trainer fields cannot be empty.": "errorTrainerFieldsEmpty",
   "This class could not be found.": "errorClassNotFound",
   "You already booked this class.": "errorAlreadyBooked",
+  "You already have a booking for this class.": "guestPassAlreadyBooked",
   "This class is full.": "errorClassFull",
+  "An active membership is required to create a guest pass.": "guestPassActiveMembershipRequired",
+  "You cannot redeem your own guest pass.": "guestPassSelfRedeem",
+  "This guest pass is invalid.": "guestPassInvalid",
+  "This guest pass has already been used.": "guestPassAlreadyUsed",
+  "This guest pass has expired.": "guestPassExpired",
+  "A cancelled guest-pass booking cannot be reused for another free booking.": "guestPassAlreadyUsed",
   "Select a saved Demo payment method.": "noSavedDemoMethods",
   "This saved demo payment method could not be found.": "errorPaymentMethodNotFound",
   "This saved demo payment method is not supported.": "errorPaymentMethodUnsupported",

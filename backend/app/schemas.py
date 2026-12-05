@@ -227,6 +227,45 @@ class GuestPassRedeemOut(BaseModel):
     redeemed_at: datetime
 
 
+class GuestPassValidateInput(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    code: SecretStr = Field(min_length=16, max_length=64)
+
+    @field_validator("code")
+    @classmethod
+    def clean_guest_code(cls, value: SecretStr) -> SecretStr:
+        cleaned = value.get_secret_value().strip()
+        if not cleaned:
+            raise ValueError("Enter a guest pass code.")
+        return SecretStr(cleaned)
+
+
+class GuestPassValidateOut(BaseModel):
+    valid: Literal[True] = True
+    class_id: int
+    original_price: Decimal
+    final_price: Decimal = Decimal("0.00")
+    currency: Literal["KZT"] = "KZT"
+    expires_at: datetime
+
+
+class AdminGuestPassOut(BaseModel):
+    id: int
+    status: Literal["active", "redeemed", "expired"]
+    issuer_member_id: int
+    issuer_name: str
+    recipient_member_id: int | None = None
+    recipient_name: str | None = None
+    booking_id: int | None = None
+    class_id: int | None = None
+    class_name: str | None = None
+    class_starts_at: datetime | None = None
+    created_at: datetime
+    expires_at: datetime
+    redeemed_at: datetime | None = None
+
+
 class ClassReviewCreate(BaseModel):
     rating: int = Field(ge=1, le=5)
     comment: str = Field(default="", max_length=2000)
@@ -494,7 +533,7 @@ class BookingOut(BaseModel):
     status: str
     created_at: datetime | None = None
     gym_class: GymClassOut
-    booking_type: Literal["single_session", "membership", "free"] = "single_session"
+    booking_type: Literal["single_session", "membership", "free", "guest_pass"] = "single_session"
     membership_name: str | None = None
 
 
@@ -504,7 +543,7 @@ class BookingHistoryEventOut(BaseModel):
     status: str
     created_at: datetime | None = None
     gym_class: GymClassOut
-    booking_type: Literal["single_session", "membership", "free"] = "single_session"
+    booking_type: Literal["single_session", "membership", "free", "guest_pass"] = "single_session"
     membership_name: str | None = None
 
 
@@ -810,6 +849,23 @@ class MembershipCheckoutOut(BaseModel):
 
 class BookingRequest(BaseModel):
     membership_id: int | None = Field(default=None, ge=1)
+    guest_pass_code: SecretStr | None = Field(default=None, min_length=16, max_length=64)
+
+    @field_validator("guest_pass_code")
+    @classmethod
+    def clean_booking_guest_code(cls, value: SecretStr | None) -> SecretStr | None:
+        if value is None:
+            return None
+        cleaned = value.get_secret_value().strip()
+        if not cleaned:
+            raise ValueError("Enter a guest pass code.")
+        return SecretStr(cleaned)
+
+    @model_validator(mode="after")
+    def only_one_booking_coverage(self) -> "BookingRequest":
+        if self.membership_id is not None and self.guest_pass_code is not None:
+            raise ValueError("Choose either a membership or a guest pass for this booking.")
+        return self
 
 
 class TrainerBranchUpdate(BaseModel):

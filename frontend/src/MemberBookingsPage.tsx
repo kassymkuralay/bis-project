@@ -218,6 +218,7 @@ export function BookingCard(props: {
         <h4>{gymClass.title}</h4>
         <p className="dashboard-booking-type">{booking.booking_type === "membership"
           ? `${t.membershipIncludedClass}${booking.membership_name ? ` · ${booking.membership_name}` : ""}`
+          : booking.booking_type === "guest_pass" ? t.guestPassBookingOption
           : booking.booking_type === "free" ? t.freeClassUseBooking : t.membershipSingleSessionTitle}</p>
         <div className="dashboard-booking-facts">
           <span><strong>{t.trainer}:</strong> {gymClass.trainer || t.notAvailable}</span>

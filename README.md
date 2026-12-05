@@ -20,15 +20,15 @@
 
 ## What the system does
 
-Members find, book, pay for and review gym classes; trainers mark attendance; administrators manage classes, users, bookings and payments. The interface works in **English, Russian and Kazakh**, and an **AI support chat** answers questions and recommends classes from the real schedule.
+Members find and book gym classes, use an eligible membership or a member-issued Guest Pass, pay for single sessions, cancel bookings, check in with a class code, and review attended classes. Trainers manage check-in for their own classes; Staff has read-only attendance access; administrators manage classes, users, bookings, payments and Guest Pass history. The interface works in **English, Russian and Kazakh**, with global search for classes, trainers and branches and an **AI support chat** based on the real schedule.
 
 ### Demo components
 
 | Component | Status | Where in the code |
 |---|---|---|
-| 5+ functions: register/login, book and cancel a class, demo payment and receipts, memberships, notifications, attendance, reviews, AI support chat | Works | `backend/app/`, `frontend/src/` |
+| 5+ functions: register/login, class search, booking and cancellation, Guest Pass, demo payment and receipts, memberships, notifications, attendance, reviews, AI support chat | Works | `backend/app/`, `frontend/src/` |
 | Multi-language (EN / RU / KK) | Works | [`frontend/src/i18n.ts`](frontend/src/i18n.ts) |
-| Search (classes by name/trainer, filters by date, trainer, type) | Works | [`frontend/src/ClassesPage.tsx`](frontend/src/ClassesPage.tsx), [`classTrainerFiltering.ts`](frontend/src/classTrainerFiltering.ts) |
+| Search (classes, trainers and branches; class schedule filters remain available) | Works | [`frontend/src/GlobalSearch.tsx`](frontend/src/GlobalSearch.tsx), [`frontend/src/ClassesPage.tsx`](frontend/src/ClassesPage.tsx), `/api/search` in `backend/app/postgres_api.py` |
 | Admin panel (overview, classes, users, bookings, payments) | Works | [`frontend/src/AdminOverview.tsx`](frontend/src/AdminOverview.tsx), [`backend/app/admin_overview.py`](backend/app/admin_overview.py), [`PaymentStatsDashboard.tsx`](frontend/src/PaymentStatsDashboard.tsx) |
 
 ### Repository structure
@@ -40,7 +40,7 @@ Members find, book, pay for and review gym classes; trainers mark attendance; ad
 | `backend/tests/`, `frontend/tests/` | Automated tests |
 | `backend/migrations/` | Reviewed SQL migrations for PostgreSQL |
 | `seed/` | Demo data and demo logins for local development |
-| `docs/` | Project overview, use-case and architecture diagrams, complete 32-table ER reference, and readable A4 ER diagram set |
+| `docs/` | Project overview, use-case and architecture diagrams, complete 32-table ER reference, and readable A4 ER diagram set, including Week 18 Guest Pass links |
 | `AI_USAGE.md` | Which AI tools we used and what we checked |
 
 Secrets are never committed: copy `backend/.env.example` and `frontend/.env.example` and fill in your own values.
@@ -53,7 +53,7 @@ After the backend setup below, run `python ../seed/seed_demo.py` from `backend/`
 
 ## Overview
 
-React + TypeScript + Vite frontend and FastAPI backend for members, trainers, staff, and administrators. The application includes class and branch browsing, class booking, simulated payments, memberships, trainer attendance/check-in, notifications, profile settings, and role-protected management pages.
+React + TypeScript + Vite frontend and FastAPI backend for members, trainers, staff, and administrators. The application includes multilingual search across classes, trainers and branches; class booking and cancellation; one-use Guest Pass booking; simulated payments; memberships; trainer-generated attendance check-in codes; notifications; profile settings; and role-protected management pages.
 
 ## Local development
 

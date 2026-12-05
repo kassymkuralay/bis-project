@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { ApiError, api } from "./api";
-import type { ClassReview, GymClass, Language, Membership, User } from "./types";
+import type { ClassReview, GymClass, GuestPassValidation, Language, Membership, User } from "./types";
 import type { messages } from "./i18n";
 import { formatLocalizedDate } from "./dateFormat";
 import { almatyDateKey } from "./dateFormat";
@@ -9,6 +9,7 @@ import { membershipCoversClassDate } from "./membershipDates";
 import ClassArtwork from "./ClassArtwork";
 import { localizedClassType } from "./classTypeLabels";
 import ActionIcon from "./ActionIcon";
+import { localizedDifficulty } from "./classLabels";
 
 type Translations = typeof messages.en;
 
@@ -24,16 +25,24 @@ export default function ClassDetailsModal(props: {
   memberships: Membership[];
   booked: boolean;
   busy: boolean;
+  token: string | null;
   loading: boolean;
   error: string;
   onRetry: () => void;
   onClose: () => void;
-  onBook: (gymClass: GymClass, membershipId?: number) => void;
+  onBook: (gymClass: GymClass, membershipId?: number, guestPassCode?: string) => void;
 }) {
   const { gymClass, language, t } = props;
   const translationsRef = useRef(t);
   translationsRef.current = t;
   const [confirmingAction, setConfirmingAction] = useState<"book" | "cancel" | null>(null);
+  const [guestPassCode, setGuestPassCode] = useState("");
+  const [guestPassValidation, setGuestPassValidation] = useState<GuestPassValidation | null>(null);
+  const [guestPassLoading, setGuestPassLoading] = useState(false);
+  const [guestPassError, setGuestPassError] = useState("");
+  const guestPassRequestRef = useRef(0);
+  const guestPassClassIdRef = useRef(gymClass.id);
+  guestPassClassIdRef.current = gymClass.id;
   const [reviews, setReviews] = useState<ClassReview[]>([]);
   const [reviewsLoading, setReviewsLoading] = useState(false);
   const [reviewsError, setReviewsError] = useState("");
@@ -76,6 +85,13 @@ export default function ClassDetailsModal(props: {
   }, [classDay, gymClass.branch_id, props.memberships]);
 
   useEffect(() => { setConfirmingAction(null); }, [gymClass.id]);
+  useEffect(() => {
+    guestPassRequestRef.current += 1;
+    setGuestPassCode("");
+    setGuestPassValidation(null);
+    setGuestPassError("");
+    setGuestPassLoading(false);
+  }, [gymClass.id, props.booked]);
 
   const [reviewsReload, setReviewsReload] = useState(0);
 
@@ -112,6 +128,10 @@ export default function ClassDetailsModal(props: {
       else setConfirmingAction("cancel");
       return;
     }
+    if (guestPassValidation && guestPassCode.trim()) {
+      props.onBook(gymClass, undefined, guestPassCode.trim());
+      return;
+    }
     const coveredMembership = eligibleMemberships[0];
     if (coveredMembership) {
       props.onBook(gymClass, coveredMembership.id);
@@ -123,6 +143,37 @@ export default function ClassDetailsModal(props: {
       return;
     }
     props.onBook(gymClass);
+  }
+
+  async function applyGuestPass() {
+    if (!props.token || props.user?.role !== "member") return;
+    const classId = gymClass.id;
+    const requestId = ++guestPassRequestRef.current;
+    setGuestPassLoading(true);
+    setGuestPassError("");
+    setConfirmingAction(null);
+    try {
+      const result = await api.validateGuestPass(props.token, classId, guestPassCode.trim());
+      if (requestId !== guestPassRequestRef.current || guestPassClassIdRef.current !== classId) return;
+      setGuestPassValidation(result);
+    } catch (reason) {
+      if (requestId !== guestPassRequestRef.current || guestPassClassIdRef.current !== classId) return;
+      setGuestPassValidation(null);
+      const message = reason instanceof ApiError ? reason.message : "";
+      setGuestPassError(message.includes("invalid") ? t.guestPassInvalid
+        : message.includes("already been used") ? t.guestPassAlreadyUsed
+          : message.includes("expired") ? t.guestPassExpired
+            : message.includes("own guest pass") ? t.guestPassSelfRedeem
+              : message.includes("already booked") ? t.guestPassAlreadyBooked
+                : message.includes("full") ? t.full
+                  : message.includes("started") ? t.classAlreadyStarted
+                    : message.includes("migration") ? t.featureMigrationRequired
+                      : t.errorGeneric);
+    } finally {
+      if (requestId === guestPassRequestRef.current && guestPassClassIdRef.current === classId) {
+        setGuestPassLoading(false);
+      }
+    }
   }
 
   const priceKnown = amount !== null && Number.isFinite(amount);
@@ -143,7 +194,8 @@ export default function ClassDetailsModal(props: {
       {props.booked ? <div className="class-booking-context is-confirmed" role="status">{t.statusBooked} · {t.alreadyBookedMessage}</div>
           : classStarted ? <div className="class-booking-context is-unavailable" role="status">{t.classAlreadyStarted}</div>
           : full ? <div className="class-booking-context is-unavailable" role="status">{t.full} · {t.classFullBookingUnavailable}</div>
-            : selectedMembership ? <div className="class-booking-context is-covered" role="status">{t.membershipIncludedClass}: {selectedMembership.scheduled_effective_on && classDay >= selectedMembership.scheduled_effective_on ? selectedMembership.scheduled_plan_name : selectedMembership.plan_name}</div>
+              : guestPassValidation ? <div className="class-booking-context is-covered" role="status">{t.guestPassApplied} · {t.guestPassFinalPrice}: {new Intl.NumberFormat(localeFor(language), { style: "currency", currency: "KZT", maximumFractionDigits: 2 }).format(0)}</div>
+                : selectedMembership ? <div className="class-booking-context is-covered" role="status">{t.membershipIncludedClass}: {selectedMembership.scheduled_effective_on && classDay >= selectedMembership.scheduled_effective_on ? selectedMembership.scheduled_plan_name : selectedMembership.plan_name}</div>
               : amount !== null && amount > 0 ? <div className="class-booking-context">{t.individualPayment}: <strong>{priceText}</strong></div>
                 : amount === 0 ? <div className="class-booking-context">{t.freeClassUseBooking}</div>
                   : <div className="class-booking-context is-unavailable">{t.priceUnavailable}</div>}
@@ -158,7 +210,7 @@ export default function ClassDetailsModal(props: {
           {(gymClass.exact_location || gymClass.location)?.trim() && <div><dt>{t.exactLocation}</dt><dd>{gymClass.exact_location || gymClass.location}</dd></div>}
           <div><dt>{t.duration}</dt><dd>{duration}</dd></div>
           <div><dt>{t.availableSeats}</dt><dd>{gymClass.remaining_capacity} / {gymClass.capacity}</dd></div>
-          {gymClass.difficulty_level?.trim() && <div><dt>{t.classDifficulty}</dt><dd>{gymClass.difficulty_level}</dd></div>}
+          {gymClass.difficulty_level?.trim() && <div><dt>{t.classDifficulty}</dt><dd>{localizedDifficulty(gymClass.difficulty_level, t)}</dd></div>}
           <div><dt>{t.price}</dt><dd>{priceText}</dd></div>
           {gymClass.class_type?.trim() && <div><dt>{t.classType}</dt><dd>{localizedClassType(gymClass.class_type, language)}</dd></div>}
           {gymClass.description?.trim() && <div className="class-details-description"><dt>{t.description}</dt><dd>{gymClass.description}</dd></div>}
@@ -166,6 +218,36 @@ export default function ClassDetailsModal(props: {
           {gymClass.class_rules?.trim() && <div className="class-details-description"><dt>{t.classRules}</dt><dd>{gymClass.class_rules}</dd></div>}
           {gymClass.cancellation_policy?.trim() && <div className="class-details-description"><dt>{t.cancellationPolicy}</dt><dd>{gymClass.cancellation_policy}</dd></div>}
         </dl>
+        {canBook && !props.booked && props.user?.role === "member" && !classStarted && !full && (
+          <section className="guest-pass-booking" aria-label={t.guestPassBookingOption}>
+            <h3>{t.guestPassBookingOption}</h3>
+            <p>{t.guestPassZeroPriceNotice}</p>
+            <div className="guest-pass-booking-controls">
+              <label htmlFor="class-guest-pass-code">{t.guestPassCode}
+                <input
+                  id="class-guest-pass-code"
+                  autoComplete="off"
+                  maxLength={64}
+                  value={guestPassCode}
+                  disabled={guestPassLoading || props.busy}
+                  onChange={(event) => {
+                    setGuestPassCode(event.target.value);
+                    setGuestPassValidation(null);
+                    setGuestPassError("");
+                  }}
+                />
+              </label>
+              <button className="outline-button" type="button" onClick={() => void applyGuestPass()} disabled={!guestPassCode.trim() || guestPassLoading || props.busy}>
+                {guestPassLoading ? t.loading : t.guestPassApply}
+              </button>
+            </div>
+            {guestPassError && <p className="message message-error" role="alert">{guestPassError}</p>}
+            {guestPassValidation && <div className="guest-pass-price-summary" role="status" aria-live="polite">
+              <span>{t.guestPassOriginalPrice}: {new Intl.NumberFormat(localeFor(language), { style: "currency", currency: "KZT", maximumFractionDigits: 2 }).format(Number(guestPassValidation.original_price))}</span>
+              <strong>{t.guestPassFinalPrice}: {new Intl.NumberFormat(localeFor(language), { style: "currency", currency: "KZT", maximumFractionDigits: 2 }).format(0)}</strong>
+            </div>}
+          </section>
+        )}
         <section className="class-reviews-preview" aria-labelledby="class-reviews-title">
           <h3 id="class-reviews-title">{t.classReviews}</h3>
           {(gymClass.review_count ?? 0) > 0 && gymClass.average_rating != null && <div className="class-rating-summary">
@@ -187,7 +269,7 @@ export default function ClassDetailsModal(props: {
             className={`book-button ${props.booked ? "is-booked" : ""}`}
             onClick={continueBooking}
             disabled={props.loading || props.busy || (full && !props.booked) || (props.booked && !canCancel) || (!props.booked && (!priceKnown || classStarted))}
-          >{confirmingAction === "book" ? t.confirmBooking : confirmingAction === "cancel" ? t.confirmCancellation : props.booked && !canCancel ? t.cancellationUnavailableAfterStart : props.booked ? t.cancel : classStarted ? t.classAlreadyStarted : !props.user ? t.signInToBook : selectedMembership || amount === 0 ? t.book : t.continueToPayment}{props.booked ? <span aria-hidden="true">×</span> : <ActionIcon name="open" />}</button>}
+          >{confirmingAction === "book" ? t.confirmBooking : confirmingAction === "cancel" ? t.confirmCancellation : guestPassValidation ? t.guestPassConfirmBooking : props.booked && !canCancel ? t.cancellationUnavailableAfterStart : props.booked ? t.cancel : classStarted ? t.classAlreadyStarted : !props.user ? t.signInToBook : selectedMembership || amount === 0 ? t.book : t.continueToPayment}{props.booked ? <span aria-hidden="true">×</span> : <ActionIcon name="open" />}</button>}
           {props.booked && !canCancel && <p className="class-booking-context is-unavailable" role="status">{t.cancellationUnavailableAfterStart}</p>}
           <button type="button" className="outline-button" onClick={props.onClose}>{t.close}</button>
         </div>

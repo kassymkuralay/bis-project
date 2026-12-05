@@ -871,6 +871,16 @@ button:focus-visible, input:focus-visible, textarea:focus-visible, select:focus-
 .guest-pass-status { flex: 0 0 auto; padding: 5px 8px; border: 1px solid #dfe4d4; background: #f3f6ed; color: #52623c; font-size: 12px; }
 .guest-pass-status.is-redeemed { background: #eeefe9; color: #62685d; }
 .guest-pass-status.is-expired { background: #f5e8e3; color: #875647; }
+.guest-pass-admin-row > div { min-width: 0; }
+.guest-pass-admin-row > div span { overflow-wrap: anywhere; }
+.guest-pass-booking { display: grid; gap: 10px; margin: 16px 0; padding: 16px; border: 1px solid var(--line); background: #f8f9f5; }
+.guest-pass-booking h3 { margin: 0; color: var(--ink); font: 600 18px/1.25 var(--serif); }
+.guest-pass-booking > p { margin: 0; color: #777e72; font-size: 13px; line-height: 1.5; }
+.guest-pass-booking-controls { display: flex; align-items: end; gap: 10px; }
+.guest-pass-booking-controls label { display: grid; flex: 1; gap: 6px; color: #686f62; font-size: 13px; }
+.guest-pass-booking-controls input { width: 100%; min-height: 42px; padding: 10px 12px; border: 1px solid #e1e4dc; background: white; color: var(--ink); font: inherit; }
+.guest-pass-price-summary { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 8px 18px; padding-top: 10px; border-top: 1px solid var(--line); color: #62685d; font-size: 13px; }
+.guest-pass-price-summary strong { color: var(--ink); }
 .guest-pass-redeem-form { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 12px; align-items: end; }
 .guest-pass-redeem-form label, .reviewable-class-card label { display: grid; gap: 6px; color: #686f62; font-size: 13px; }
 .guest-pass-redeem-form input, .reviewable-class-card select, .reviewable-class-card textarea { width: 100%; padding: 10px; border: 1px solid #e1e4dc; background: #fafbf8; color: var(--ink); font: inherit; }
@@ -897,6 +907,9 @@ button:focus-visible, input:focus-visible, textarea:focus-visible, select:focus-
 @media (max-width: 420px) {
   .guest-pass-create-card, .guest-pass-row { align-items: flex-start; flex-direction: column; }
   .guest-pass-redeem-form { grid-template-columns: 1fr; }
+  .guest-pass-booking-controls { align-items: stretch; flex-direction: column; }
+  .guest-pass-booking-controls .outline-button { width: 100%; }
+  .guest-pass-price-summary { flex-direction: column; }
   .reviewable-class-card { padding: 14px; }
 }
 
@@ -1496,6 +1509,45 @@ button:active:not(:disabled) { transform: translateY(1px); }
 .workspace-shell.authenticated-shell { background: var(--paper); }
 .workspace-sidebar { background: #17372c; }
 .workspace-topbar { background: rgb(248 245 237 / 96%); border-color: var(--line); }
+
+/* Small integrated public catalog search; it shares the existing topbar palette. */
+.workspace-topbar { grid-template-columns: 38px auto minmax(210px, 1fr) auto; }
+.guest-shell .workspace-topbar { grid-template-columns: auto minmax(150px, 1fr) minmax(230px, .8fr) auto; }
+.catalog-search { position: relative; z-index: 42; justify-self: stretch; width: min(100%, 510px); min-width: 0; }
+.catalog-search-control { min-height: 40px; display: flex; align-items: center; gap: 9px; padding: 0 12px; border: 1px solid #d9ddd2; border-radius: 8px; background: #fff; color: #70776c; }
+.catalog-search-control:focus-within { border-color: #9eac8e; box-shadow: 0 0 0 2px rgb(110 132 73 / 12%); }
+.catalog-search-control svg { width: 17px; height: 17px; flex: 0 0 17px; }
+.catalog-search-control input { width: 100%; min-width: 0; height: 38px; padding: 0; border: 0; outline: 0; background: transparent; color: var(--ink); font: inherit; font-size: 12px; }
+.catalog-search-control input::placeholder { color: #858c7f; }
+.catalog-search-panel { position: absolute; top: calc(100% + 8px); right: 0; left: 0; z-index: 60; max-height: min(72vh, 520px); overflow: auto; padding: 9px; border: 1px solid var(--line); border-radius: 10px; background: #fff; box-shadow: 0 16px 42px rgb(36 43 32 / 16%); }
+.catalog-search-state { margin: 0; padding: 14px 12px; color: var(--muted); font-size: 12px; line-height: 1.5; }
+.catalog-search-failure { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
+.catalog-search-group + .catalog-search-group { margin-top: 8px; padding-top: 8px; border-top: 1px solid #eceee8; }
+.catalog-search-group h3 { margin: 3px 8px 5px; color: #7a8274; font-size: 10px; font-weight: 700; letter-spacing: .1em; text-transform: uppercase; }
+.catalog-search-result { width: 100%; min-height: 48px; display: flex; flex-direction: column; justify-content: center; gap: 3px; padding: 7px 9px; border: 0; border-radius: 6px; background: transparent; color: var(--ink); text-align: left; cursor: pointer; }
+.catalog-search-result:hover, .catalog-search-result:focus-visible { outline: 0; background: #f1f3eb; }
+.catalog-search-result strong { font-size: 12px; font-weight: 650; }
+.catalog-search-result span { overflow: hidden; color: var(--muted); font-size: 10px; text-overflow: ellipsis; white-space: nowrap; }
+.catalog-search-result:focus-visible { box-shadow: inset 0 0 0 1px #95a77a; }
+.expansion-card:focus-visible, .trainer-row:focus-visible { outline: 2px solid #839653; outline-offset: 3px; }
+
+@media (max-width: 1040px) and (min-width: 761px) {
+  .guest-shell .workspace-topbar { grid-template-columns: auto minmax(100px, 1fr) minmax(190px, .8fr) auto; gap: 9px; }
+  .guest-top-navigation { gap: 10px; }
+  .guest-top-link { font-size: 11px; }
+}
+@media (max-width: 760px) {
+  .workspace-topbar, .guest-shell .workspace-topbar { min-height: 112px; grid-template-columns: 36px minmax(0, 1fr) auto; grid-template-rows: 52px 44px; align-content: center; gap: 4px 10px; padding: 6px 18px; }
+  .workspace-topbar .catalog-search { grid-column: 1 / -1; grid-row: 2; width: 100%; max-width: none; }
+  .workspace-topbar .topbar-account-area, .workspace-topbar .topbar-guest-tools { grid-column: 3; grid-row: 1; }
+  .workspace-topbar .catalog-search-control { min-height: 40px; }
+  .workspace-topbar .catalog-search-panel { max-height: 62vh; }
+}
+@media (max-width: 420px) {
+  .workspace-topbar, .guest-shell .workspace-topbar { padding-right: 12px; padding-left: 12px; }
+  .workspace-topbar .catalog-search-control input { font-size: 11px; }
+  .catalog-search-panel { padding: 7px; }
+}
 .workspace-footer { background: #17372c; }
 .workspace-mobile-brand, .workspace-brand { font-family: var(--serif); letter-spacing: -.25px; }
 .sidebar-link { border-radius: 8px; }

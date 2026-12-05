@@ -12,6 +12,7 @@ export default function TrainerDashboardPage(props: {
   language: Language;
   t: Translations;
   readOnly?: boolean;
+  allowManualCorrections?: boolean;
   title?: string;
   intro?: string;
 }) {
@@ -110,6 +111,7 @@ export default function TrainerDashboardPage(props: {
             codeErrors={codeErrors}
             loadingCode={loadingCode}
             readOnly={props.readOnly ?? false}
+            allowManualCorrections={props.allowManualCorrections ?? false}
             onRevealCode={(session) => void revealCode(session)}
             markingBooking={markingBooking}
             markErrors={markErrors}
@@ -125,6 +127,7 @@ export default function TrainerDashboardPage(props: {
             codeErrors={codeErrors}
             loadingCode={loadingCode}
             readOnly={props.readOnly ?? false}
+            allowManualCorrections={props.allowManualCorrections ?? false}
             onRevealCode={(session) => void revealCode(session)}
             markingBooking={markingBooking}
             markErrors={markErrors}
@@ -146,6 +149,7 @@ function TrainerClassGroup(props: {
   codeErrors: Record<number, string>;
   loadingCode: number | null;
   readOnly: boolean;
+  allowManualCorrections: boolean;
   onRevealCode: (session: TrainerClassSession) => void;
   markingBooking: number | null;
   markErrors: Record<number, string>;
@@ -169,6 +173,7 @@ function TrainerSessionCard(props: {
   codeErrors: Record<number, string>;
   loadingCode: number | null;
   readOnly: boolean;
+  allowManualCorrections: boolean;
   onRevealCode: (session: TrainerClassSession) => void;
   markingBooking: number | null;
   markErrors: Record<number, string>;
@@ -200,7 +205,7 @@ function TrainerSessionCard(props: {
         {session.participants.map((participant) => <li key={participant.booking_id}>
           <span>{participant.member_name}</span>
           <span className={`attendance-status attendance-${participant.status}`}>{t[attendanceTranslationKey(participant.status)]}</span>
-          {!props.readOnly && session.can_mark_attendance && <button
+          {!props.readOnly && props.allowManualCorrections && session.can_mark_attendance && <button
             className="outline-button"
             type="button"
             disabled={props.markingBooking !== null}
@@ -209,7 +214,7 @@ function TrainerSessionCard(props: {
           >{participant.status === "attended" ? t.undoAttendance : t.markAttended}</button>}
         </li>)}
       </ul>}
-      {!props.readOnly && !session.can_mark_attendance && session.participants.length > 0 && <p className="dashboard-mini-empty">{t.markAttendanceLater}</p>}
+      {props.allowManualCorrections && !props.readOnly && !session.can_mark_attendance && session.participants.length > 0 && <p className="dashboard-mini-empty">{t.markAttendanceLater}</p>}
       {props.markErrors[session.class_id] && <div className="message message-error" role="alert">{props.markErrors[session.class_id]}</div>}
     </div>
   </article>;

@@ -141,6 +141,43 @@ class PostgresSchemaApiTests(unittest.TestCase):
         self.assertEqual(APP_ENV, "test")
         self.assertTrue(DATABASE_URL.startswith("sqlite"))
 
+    def test_week18_guest_pass_migration_is_additive_and_matches_orm_links(self):
+        migration = (Path(__file__).parents[1] / "migrations" / "week18_guest_pass_booking_links.sql").read_text()
+        sql = re.sub(r"--[^\n]*|/\*.*?\*/", "", migration, flags=re.S)
+        self.assertEqual(sql.strip().splitlines()[0], "BEGIN;")
+        self.assertEqual(sql.count("COMMIT;"), 1)
+        self.assertNotRegex(sql, r"(?i)\b(DROP\s+TABLE|TRUNCATE|DELETE\s+FROM|UPDATE\s+public\.)\b")
+        self.assertIn("ADD COLUMN redeemed_by_member_id INTEGER", sql)
+        self.assertIn("ADD COLUMN booking_id INTEGER", sql)
+        for check in (
+            "guest_passes_redemption_link_pair_check",
+            "guest_passes_not_self_redeemed_check",
+            "guest_passes_booking_redeemed_check",
+        ):
+            self.assertIn(check, sql)
+        self.assertIn("pg_constraint", sql)
+        self.assertIn("pg_attribute", sql)
+        self.assertIn("pg_policies", sql)
+        self.assertIn("ENABLE ROW LEVEL SECURITY", sql)
+        self.assertIn("FROM PUBLIC, anon, authenticated", sql)
+        self.assertIn("TO postgres", sql)
+        self.assertTrue(
+            {
+                "guest_passes_code_hash_key",
+                "guest_passes_redemption_link_pair_check",
+                "guest_passes_not_self_redeemed_check",
+                "guest_passes_booking_redeemed_check",
+            }.issubset({constraint.name for constraint in PgGuestPass.__table__.constraints if constraint.name}),
+        )
+        foreign_key_targets = {
+            (foreign_key.parent.name, foreign_key.column.table.name, foreign_key.column.name)
+            for foreign_key in PgGuestPass.__table__.foreign_keys
+        }
+        self.assertIn(("redeemed_by_member_id", "members", "member_id"), foreign_key_targets)
+        self.assertIn(("booking_id", "bookings", "booking_id"), foreign_key_targets)
+        self.assertIn("guest_passes_recipient_redeemed_idx", {index.name for index in PgGuestPass.__table__.indexes})
+        self.assertIn("guest_passes_booking_id_key", {index.name for index in PgGuestPass.__table__.indexes})
+
     def test_revoked_token_migration_rejects_nonlocal_targets(self):
         for host in ("localhost", "127.0.0.1", "[::1]"):
             validate_test_url(make_url(f"postgresql+psycopg://{host}/gym_booking_app_test"))
@@ -300,6 +337,7 @@ class PostgresSchemaApiTests(unittest.TestCase):
                 for table_name in created_tables
                 for index in PostgresBase.metadata.tables[table_name].indexes
                 if index.name != "memberships_one_pending_or_active_member_idx"
+                and index.name not in {"guest_passes_recipient_redeemed_idx", "guest_passes_booking_id_key"}
             }
             self.assertEqual(migration_indexes, expected_indexes)
 
@@ -727,6 +765,31 @@ class PostgresSchemaApiTests(unittest.TestCase):
         token = self.tokens.get(role) if role else None
         return asgi_request(self.app, method, path, body, token)
 
+    def give_active_membership(self, member_id: int, label: str = "Guest Pass Test") -> int:
+        today = application_today()
+        with self.sessions() as db:
+            plan = PgMembershipPlan(
+                name=f"{label} Plan",
+                price=Decimal("1000.00"),
+                duration_months=1,
+                access_scope="all_branches",
+                is_active=True,
+            )
+            db.add(plan)
+            db.flush()
+            membership = PgMembership(
+                member_id=member_id,
+                plan_id=plan.id,
+                access_scope="all_branches",
+                branch_id=None,
+                start_date=today,
+                end_date=today + timedelta(days=30),
+                status="active",
+            )
+            db.add(membership)
+            db.commit()
+            return membership.id
+
     def test_class_schedule_uses_one_data_query_for_related_details(self):
         with self.sessions() as db:
             for index in range(2):
@@ -972,6 +1035,10 @@ class PostgresSchemaApiTests(unittest.TestCase):
             self.call("POST", f"/api/trainer/classes/{self.ids['class']}/check-in-code", "staff")[0],
             403,
         )
+        self.assertEqual(
+            self.call("POST", f"/api/trainer/classes/{self.ids['class']}/check-in-code", "admin")[0],
+            403,
+        )
 
     def test_manual_attendance_is_limited_to_the_class_trainer_and_admin(self):
         with self.sessions() as db:
@@ -989,16 +1056,15 @@ class PostgresSchemaApiTests(unittest.TestCase):
             db.commit()
             path = f"/api/trainer/classes/{started.id}/attendance/{booking.id}"
             future_path = f"/api/trainer/classes/{self.gym_class.id}/attendance/{future.id}"
-        for role in ("member", "staff"):
+        for role in ("member", "staff", "trainer"):
             self.assertEqual(self.call("PUT", path, role, {"status": "attended"})[0], 403)
-        for role in ("trainer", "admin"):
-            for status in ("attended", "not_checked_in"):
-                code, row = self.call("PUT", path, role, {"status": status})
-                self.assertEqual((code, row["status"]), (200, status))
+        for status in ("attended", "not_checked_in"):
+            code, row = self.call("PUT", path, "admin", {"status": status})
+            self.assertEqual((code, row["status"]), (200, status))
         with self.sessions() as db:
             snapshot = db.get(PgClassAttendance, booking.id)
             self.assertEqual(snapshot.trainer_id, self.trainer.id)
-        self.assertEqual(self.call("PUT", future_path, "trainer", {"status": "attended"})[0], 409)
+        self.assertEqual(self.call("PUT", future_path, "trainer", {"status": "attended"})[0], 403)
 
     def test_repeating_attended_does_not_infer_legacy_trainer_snapshot(self):
         """A current trainer assignment cannot be retroactively applied to old attendance."""
@@ -1162,17 +1228,16 @@ class PostgresSchemaApiTests(unittest.TestCase):
         staff_session = next(item for item in staff_view["upcoming_classes"] if item["class_id"] == class_id)
         self.assertFalse(staff_session["can_mark_attendance"])
 
-        admin_code_status, code_result = self.call("POST", f"/api/trainer/classes/{class_id}/check-in-code", "admin")
-        self.assertEqual(admin_code_status, 200)
-        self.assertRegex(code_result["code"], r"^[0-9]{6}$")
+        admin_code_status, _ = self.call("POST", f"/api/trainer/classes/{class_id}/check-in-code", "admin")
+        self.assertEqual(admin_code_status, 403)
         trainer_code_status, trainer_code = self.call("POST", f"/api/trainer/classes/{class_id}/check-in-code", "trainer")
         self.assertEqual(trainer_code_status, 200)
-        self.assertEqual(trainer_code["code"], code_result["code"])
+        self.assertRegex(trainer_code["code"], r"^[0-9]{6}$")
         checkin_status, checkin = self.call(
-            "POST", f"/api/me/bookings/{first_booking['id']}/check-in", "member", {"code": code_result["code"]}
+            "POST", f"/api/me/bookings/{first_booking['id']}/check-in", "member", {"code": trainer_code["code"]}
         )
         self.assertEqual((checkin_status, checkin["status"]), (200, "attended"))
-        self.assertEqual(self.call("POST", f"/api/me/bookings/{first_booking['id']}/check-in", "member", {"code": code_result["code"]})[0], 409)
+        self.assertEqual(self.call("POST", f"/api/me/bookings/{first_booking['id']}/check-in", "member", {"code": trainer_code["code"]})[0], 409)
         member_attendance_status, member_attendance = self.call("GET", "/api/me/attendance", "member")
         self.assertEqual(member_attendance_status, 200)
         self.assertEqual(next(item for item in member_attendance if item["booking_id"] == first_booking["id"])["status"], "attended")
@@ -1184,7 +1249,7 @@ class PostgresSchemaApiTests(unittest.TestCase):
         )
 
         # Once the session ends, the second participant is a derived no-show;
-        # no attendance row is fabricated. The Trainer may correct attendance.
+        # no attendance row is fabricated. Only Admin may correct attendance.
         with self.sessions() as db:
             gym_class = db.get(PgClass, class_id)
             gym_class.starts_at = _naive_utc(now - timedelta(minutes=50))
@@ -1209,13 +1274,18 @@ class PostgresSchemaApiTests(unittest.TestCase):
         admin_past = next(item for item in admin_view["past_classes"] if item["class_id"] == class_id)
         self.assertEqual(admin_past["attended_count"], 1)
 
-        correction_status, corrected = self.call(
+        trainer_correction_status, _ = self.call(
             "PUT", f"/api/trainer/classes/{class_id}/attendance/{first_booking['id']}", "trainer",
+            {"status": "not_checked_in"},
+        )
+        self.assertEqual(trainer_correction_status, 403)
+        correction_status, corrected = self.call(
+            "PUT", f"/api/trainer/classes/{class_id}/attendance/{first_booking['id']}", "admin",
             {"status": "not_checked_in"},
         )
         self.assertEqual((correction_status, corrected["status"]), (200, "no_show"))
         restore_status, restored = self.call(
-            "PUT", f"/api/trainer/classes/{class_id}/attendance/{first_booking['id']}", "trainer",
+            "PUT", f"/api/trainer/classes/{class_id}/attendance/{first_booking['id']}", "admin",
             {"status": "attended"},
         )
         self.assertEqual((restore_status, restored["status"]), (200, "attended"))
@@ -2079,7 +2149,6 @@ class PostgresSchemaApiTests(unittest.TestCase):
         self.assertEqual(detail["branch_name"], "Main Test Branch")
         self.assertEqual(detail["booked_count"], 0)
         self.assertEqual(detail["remaining_capacity"], 2)
-
         later_start = datetime.now(timezone.utc) + timedelta(days=3)
         with self.sessions() as db:
             later = PgClass(
@@ -2111,6 +2180,36 @@ class PostgresSchemaApiTests(unittest.TestCase):
         code, descending = self.call("GET", "/api/classes?sort=desc")
         self.assertEqual(code, 200)
         self.assertEqual(descending[0]["id"], later_id)
+
+    def test_public_catalog_search_returns_classes_trainers_and_branches_without_private_data(self):
+        # No bearer token: catalog search is intentionally available to guests.
+        status, results = self.call("GET", "/api/search?q=COA")
+        self.assertEqual(status, 200, results)
+        self.assertEqual(set(results), {"classes", "trainers", "branches"})
+        self.assertTrue(any(item["title"] == "Strength Basics" for item in results["classes"]))
+        self.assertTrue(any(item["full_name"] == "Coach One" for item in results["trainers"]))
+        self.assertNotIn("members", results)
+        self.assertTrue(all("email" not in item and "phone" not in item for item in results["trainers"]))
+        self.assertTrue(all("email" not in item and "password_hash" not in item for item in results["classes"]))
+        self.assertTrue(all("email" not in item and "phone" not in item for item in results["branches"]))
+
+    def test_public_catalog_search_supports_partial_case_insensitive_branch_and_class_matches(self):
+        status, classes = self.call("GET", "/api/search?q=stREn")
+        self.assertEqual(status, 200)
+        self.assertTrue(any(item["title"] == "Strength Basics" for item in classes["classes"]))
+
+        status, branch_matches = self.call("GET", "/api/search?q=maIN%20tes")
+        self.assertEqual(status, 200)
+        self.assertTrue(any(item["branch_name"] == "Main Test Branch" for item in branch_matches["branches"]))
+        self.assertTrue(any(item["title"] == "Strength Basics" for item in branch_matches["classes"]))
+        self.assertTrue(all("email" not in item and "phone" not in item for item in branch_matches["branches"]))
+
+    def test_public_catalog_search_empty_and_no_result_queries_are_empty(self):
+        for path in ("/api/search", "/api/search?q=%20%20", "/api/search?q=no-such-catalog-item"):
+            with self.subTest(path=path):
+                status, result = self.call("GET", path)
+                self.assertEqual(status, 200, result)
+                self.assertEqual(result, {"classes": [], "trainers": [], "branches": []})
 
     def test_almaty_calendar_day_controls_class_filter_and_membership_eligibility(self):
         local_day = date(2030, 1, 2)
@@ -2616,6 +2715,8 @@ class PostgresSchemaApiTests(unittest.TestCase):
 
     def test_guest_pass_creation_is_private_hashed_single_use_and_role_checked(self):
         self.assertEqual(self.call("GET", "/api/me/guest-passes")[0], 401)
+        self.assertEqual(self.call("POST", "/api/me/guest-passes", "member")[0], 403)
+        self.give_active_membership(self.member.id)
         code, created = self.call("POST", "/api/me/guest-passes", "member")
         self.assertEqual(code, 201)
         self.assertTrue(created["code"])
@@ -2628,18 +2729,13 @@ class PostgresSchemaApiTests(unittest.TestCase):
         self.assertIsNone(listed[0]["code"])
         self.assertEqual(
             self.call("POST", "/api/guest-passes/redeem", "member", {"code": created["code"]})[0],
-            403,
+            410,
         )
-        code, redeemed = self.call(
-            "POST", "/api/guest-passes/redeem", "staff", {"code": created["code"]}
-        )
-        self.assertEqual(code, 200)
-        self.assertEqual(redeemed["status"], "redeemed")
         self.assertEqual(
-            self.call("POST", "/api/guest-passes/redeem", "admin", {"code": created["code"]})[0],
-            409,
+            self.call("POST", "/api/guest-passes/redeem", "staff", {"code": created["code"]})[0],
+            410,
         )
-        for _ in range(3):
+        for _ in range(2):
             self.assertEqual(self.call("POST", "/api/me/guest-passes", "member")[0], 201)
         self.assertEqual(self.call("POST", "/api/me/guest-passes", "member")[0], 409)
         with self.sessions() as db:
@@ -2650,6 +2746,245 @@ class PostgresSchemaApiTests(unittest.TestCase):
             db.commit()
         _, listed = self.call("GET", "/api/me/guest-passes", "member")
         self.assertIn("expired", {item["status"] for item in listed})
+
+    def test_guest_pass_redeems_atomically_for_another_member_without_payment_and_survives_cancellation(self):
+        self.give_active_membership(self.member.id, "Guest Pass Issuer")
+        with self.sessions() as db:
+            gym_class = db.get(PgClass, self.ids["class"])
+            gym_class.starts_at = _naive_utc(datetime.now(timezone.utc) + timedelta(hours=2))
+            gym_class.ends_at = gym_class.starts_at + timedelta(minutes=50)
+            gym_class.capacity = 1
+            gym_class.price = Decimal("3500.00")
+            recipient = PgUser(username="guest.recipient", password_hash=hash_password("guestPass123"), role="member")
+            recipient_profile = PgMember(full_name="Guest Recipient", email="guest.recipient@example.test")
+            recipient.member_profiles.append(recipient_profile)
+            db.add(recipient)
+            db.commit()
+            recipient_user_id = recipient.id
+            recipient_member_id = recipient_profile.id
+            self.assertEqual(db.query(PgPayment).count(), 0)
+        self.tokens["guest_recipient"] = create_access_token(recipient_user_id)[0]
+
+        pass_status, issued = self.call("POST", "/api/me/guest-passes", "member")
+        self.assertEqual(pass_status, 201, issued)
+        class_path = f"/api/classes/{self.ids['class']}"
+        self.assertEqual(
+            self.call("POST", class_path + "/guest-pass/validate", "member", {"code": issued["code"]})[0],
+            409,
+            "the issuer cannot redeem their own pass",
+        )
+        validate_status, preview = self.call(
+            "POST", class_path + "/guest-pass/validate", "guest_recipient", {"code": issued["code"]}
+        )
+        self.assertEqual(validate_status, 200, preview)
+        self.assertEqual((preview["original_price"], preview["final_price"], preview["currency"]), ("3500.00", "0.00", "KZT"))
+        booking_status, booking = self.call(
+            "POST", class_path + "/book", "guest_recipient", {"guest_pass_code": issued["code"]}
+        )
+        self.assertEqual(booking_status, 201, booking)
+        self.assertEqual((booking["status"], booking["booking_type"]), ("booked", "guest_pass"))
+        self.assertEqual(self.call("GET", class_path, "guest_recipient")[1]["remaining_capacity"], 0)
+        my_bookings = self.call("GET", "/api/me/bookings", "guest_recipient")[1]
+        self.assertEqual((my_bookings[0]["id"], my_bookings[0]["booking_type"]), (booking["id"], "guest_pass"))
+        payment_rows = self.call("GET", "/api/me/payments", "guest_recipient")[1]
+        guest_payment = next(row for row in payment_rows if row["booking_id"] == booking["id"])
+        self.assertEqual((guest_payment["payment_status"], guest_payment["booking_type"], guest_payment["price"]), ("free", "guest_pass", "0"))
+        with self.sessions() as db:
+            pass_row = db.get(PgGuestPass, issued["id"])
+            self.assertEqual((pass_row.redeemed_by_member_id, pass_row.booking_id), (recipient_member_id, booking["id"]))
+            self.assertIsNotNone(pass_row.redeemed_at)
+            self.assertEqual(db.query(PgPayment).count(), 0)
+
+        admin_status, admin_rows = self.call("GET", "/api/admin/guest-passes", "admin")
+        self.assertEqual(admin_status, 200, admin_rows)
+        admin_row = next(row for row in admin_rows if row["id"] == issued["id"])
+        self.assertEqual((admin_row["issuer_name"], admin_row["recipient_name"], admin_row["booking_id"]),
+                         ("Test Member", "Guest Recipient", booking["id"]))
+        self.assertNotIn("code", admin_row)
+        self.assertNotIn("code_hash", admin_row)
+        self.assertEqual(self.call("GET", "/api/admin/guest-passes", "staff")[0], 403)
+        self.assertEqual(self.call("GET", "/api/admin/guest-passes", "member")[0], 403)
+
+        duplicate_status, _ = self.call(
+            "POST", class_path + "/book", "guest_recipient", {"guest_pass_code": issued["code"]}
+        )
+        self.assertEqual(duplicate_status, 409)
+        issuer_notices = self.call("GET", "/api/notifications/me", "member")[1]
+        self.assertIn("guest_pass_redeemed", {row["kind"] for row in issuer_notices})
+        recipient_notices = self.call("GET", "/api/notifications/me", "guest_recipient")[1]
+        self.assertIn("booking_confirmed", {row["kind"] for row in recipient_notices})
+        cancel_status, _ = self.call("DELETE", class_path + "/booking", "guest_recipient")
+        self.assertEqual(cancel_status, 204)
+        self.assertEqual(self.call("GET", class_path, "guest_recipient")[1]["remaining_capacity"], 1)
+        history = self.call("GET", "/api/me/bookings/history", "guest_recipient")[1]
+        cancelled = next(row for row in history if row["booking_id"] == booking["id"])
+        self.assertEqual((cancelled["status"], cancelled["booking_type"]), ("cancelled", "guest_pass"))
+        with self.sessions() as db:
+            pass_row = db.get(PgGuestPass, issued["id"])
+            self.assertEqual(pass_row.booking_id, booking["id"], "cancellation must not restore the one-time pass")
+        self.assertEqual(
+            self.call("POST", class_path + "/book", "guest_recipient", {"guest_pass_code": issued["code"]})[0],
+            409,
+        )
+
+    def test_guest_pass_booking_can_check_in_and_review_like_a_regular_booking(self):
+        self.give_active_membership(self.member.id, "Guest Pass Attendance")
+        with self.sessions() as db:
+            gym_class = db.get(PgClass, self.ids["class"])
+            gym_class.starts_at = _naive_utc(datetime.now(timezone.utc) + timedelta(hours=1))
+            gym_class.ends_at = gym_class.starts_at + timedelta(minutes=50)
+            gym_class.price = Decimal("3000.00")
+            recipient = PgUser(username="guest.attendee", password_hash=hash_password("guestPass123"), role="member")
+            profile = PgMember(full_name="Guest Attendee", email="guest.attendee@example.test")
+            recipient.member_profiles.append(profile)
+            db.add(recipient)
+            db.commit()
+            recipient_user_id = recipient.id
+            recipient_member_id = profile.id
+        self.tokens["guest_attendee"] = create_access_token(recipient_user_id)[0]
+        issued = self.call("POST", "/api/me/guest-passes", "member")[1]
+        class_path = f"/api/classes/{self.ids['class']}"
+        booking_status, booking = self.call(
+            "POST", class_path + "/book", "guest_attendee", {"guest_pass_code": issued["code"]}
+        )
+        self.assertEqual((booking_status, booking["booking_type"]), (201, "guest_pass"))
+
+        # Move only this isolated test class into the check-in window and then
+        # beyond its end; the booking and consumed pass remain unchanged.
+        with self.sessions() as db:
+            gym_class = db.get(PgClass, self.ids["class"])
+            gym_class.starts_at = _naive_utc(datetime.now(timezone.utc) - timedelta(minutes=2))
+            gym_class.ends_at = _naive_utc(datetime.now(timezone.utc) + timedelta(minutes=48))
+            db.commit()
+        code_status, checkin_code = self.call(
+            "POST", f"/api/trainer/classes/{self.ids['class']}/check-in-code", "trainer"
+        )
+        self.assertEqual(code_status, 200, checkin_code)
+        checkin_status, checkin = self.call(
+            "POST", f"/api/me/bookings/{booking['id']}/check-in", "guest_attendee",
+            {"code": checkin_code["code"]},
+        )
+        self.assertEqual((checkin_status, checkin["status"]), (200, "attended"))
+        attendance = self.call("GET", "/api/me/attendance", "guest_attendee")[1]
+        self.assertEqual(next(row for row in attendance if row["booking_id"] == booking["id"])["status"], "attended")
+        with self.sessions() as db:
+            gym_class = db.get(PgClass, self.ids["class"])
+            gym_class.ends_at = _naive_utc(datetime.now(timezone.utc) - timedelta(minutes=1))
+            db.commit()
+        eligible_status, eligible = self.call("GET", "/api/me/reviewable-classes", "guest_attendee")
+        self.assertEqual(eligible_status, 200)
+        self.assertIn(booking["id"], {row["booking_id"] for row in eligible})
+        review_status, review = self.call(
+            "PUT", f"/api/me/bookings/{booking['id']}/review", "guest_attendee",
+            {"rating": 5, "comment": "Guest pass visit"},
+        )
+        self.assertEqual((review_status, review["rating"]), (200, 5))
+        with self.sessions() as db:
+            saved_pass = db.get(PgGuestPass, issued["id"])
+            self.assertEqual(saved_pass.redeemed_by_member_id, recipient_member_id)
+            self.assertEqual(saved_pass.booking_id, booking["id"])
+            self.assertIsNotNone(db.get(PgClassAttendance, booking["id"]))
+
+    def test_trainer_check_in_codes_are_six_digits_collision_free_and_class_specific(self):
+        now = datetime.now(timezone.utc)
+        with self.sessions() as db:
+            first_class = db.get(PgClass, self.ids["class"])
+            first_class.starts_at = _naive_utc(now + timedelta(minutes=5))
+            first_class.ends_at = _naive_utc(now + timedelta(minutes=55))
+            second_class = PgClass(
+                title="Parallel Code Session",
+                starts_at=_naive_utc(now + timedelta(minutes=8)),
+                ends_at=_naive_utc(now + timedelta(minutes=58)),
+                capacity=5,
+                price=Decimal("0.00"),
+                trainer_id=self.trainer.id,
+            )
+            db.add(second_class)
+            db.flush()
+            second_booking = PgBooking(member_id=self.member.id, gym_class_id=second_class.id, status="confirmed")
+            db.add_all([
+                PgClassDetails(class_id=second_class.id, branch_id=self.branch.id, class_type="Yoga"),
+                second_booking,
+                PgClassCheckinCode(
+                    class_id=second_class.id,
+                    code="111111",
+                    generated_by_user_id=self.ids["trainer_user"],
+                    generated_at=now,
+                ),
+            ])
+            db.commit()
+            second_class_id = second_class.id
+            second_booking_id = second_booking.id
+        with patch("app.postgres_api.secrets.randbelow", side_effect=[111111, 222222]):
+            first_status, first_code = self.call(
+                "POST", f"/api/trainer/classes/{self.ids['class']}/check-in-code", "trainer"
+            )
+        self.assertEqual(first_status, 200)
+        self.assertRegex(first_code["code"], r"^[0-9]{6}$")
+        self.assertNotEqual(first_code["code"], "111111")
+        with self.sessions() as db:
+            self.assertEqual(db.get(PgClassCheckinCode, second_class_id).code, "111111")
+        self.assertEqual(
+            self.call(
+                "POST", f"/api/me/bookings/{second_booking_id}/check-in", "member",
+                {"code": first_code["code"]},
+            )[0],
+            422,
+            "a valid code from one class cannot be used for another class",
+        )
+
+    def test_guest_pass_capacity_expiration_duplicate_attempt_and_rollback(self):
+        self.give_active_membership(self.member.id, "Guest Pass Limits")
+        with self.sessions() as db:
+            gym_class = db.get(PgClass, self.ids["class"])
+            gym_class.starts_at = _naive_utc(datetime.now(timezone.utc) + timedelta(hours=3))
+            gym_class.ends_at = gym_class.starts_at + timedelta(minutes=50)
+            gym_class.capacity = 1
+            recipient_a = PgUser(username="guest.capacity.a", password_hash=hash_password("guestPass123"), role="member")
+            member_a = PgMember(full_name="Guest Capacity A", email="guest.capacity.a@example.test")
+            recipient_a.member_profiles.append(member_a)
+            recipient_b = PgUser(username="guest.capacity.b", password_hash=hash_password("guestPass123"), role="member")
+            member_b = PgMember(full_name="Guest Capacity B", email="guest.capacity.b@example.test")
+            recipient_b.member_profiles.append(member_b)
+            db.add_all([recipient_a, recipient_b])
+            db.commit()
+            recipient_a_id, recipient_b_id = recipient_a.id, recipient_b.id
+            member_b_id = member_b.id
+        self.tokens["guest_capacity_a"] = create_access_token(recipient_a_id)[0]
+        self.tokens["guest_capacity_b"] = create_access_token(recipient_b_id)[0]
+        first = self.call("POST", "/api/me/guest-passes", "member")[1]
+        second = self.call("POST", "/api/me/guest-passes", "member")[1]
+        expired = self.call("POST", "/api/me/guest-passes", "member")[1]
+        with self.sessions() as db:
+            expired_row = db.get(PgGuestPass, expired["id"])
+            expired_row.expires_at = datetime.now(timezone.utc) - timedelta(seconds=1)
+            db.commit()
+        class_path = f"/api/classes/{self.ids['class']}"
+        self.assertEqual(self.call("POST", class_path + "/guest-pass/validate", "guest_capacity_a", {"code": expired["code"]})[0], 409)
+        first_booking_status, first_booking = self.call("POST", class_path + "/book", "guest_capacity_a", {"guest_pass_code": first["code"]})
+        self.assertEqual(first_booking_status, 201, first_booking)
+        self.assertEqual(self.call("POST", class_path + "/book", "guest_capacity_a", {"guest_pass_code": second["code"]})[0], 409, "duplicate class booking rejected")
+        self.assertEqual(self.call("POST", class_path + "/book", "guest_capacity_b", {"guest_pass_code": second["code"]})[0], 409, "capacity is enforced")
+
+        # Force a post-flush exception and prove both booking and redemption stay uncommitted.
+        self.assertEqual(self.call("DELETE", class_path + "/booking", "guest_capacity_a")[0], 204)
+        rollback_pass = self.call("POST", "/api/me/guest-passes", "member")[1]
+        with patch("app.postgres_api._record_booking_event", side_effect=RuntimeError("test rollback")):
+            with self.assertRaises(RuntimeError):
+                asgi_request(
+                    self.app, "POST", class_path + "/book",
+                    {"guest_pass_code": rollback_pass["code"]}, self.tokens["guest_capacity_b"],
+                )
+        with self.sessions() as db:
+            saved_pass = db.get(PgGuestPass, rollback_pass["id"])
+            self.assertIsNone(saved_pass.redeemed_at)
+            self.assertIsNone(saved_pass.booking_id)
+            self.assertIsNone(saved_pass.redeemed_by_member_id)
+            self.assertIsNone(db.scalar(select(PgBooking.id).where(
+                PgBooking.member_id == member_b_id,
+                PgBooking.gym_class_id == self.ids["class"],
+                PgBooking.status == "confirmed",
+            )))
 
     def test_class_reviews_require_owner_attendance_and_preserve_historical_reviews(self):
         with self.sessions() as db:

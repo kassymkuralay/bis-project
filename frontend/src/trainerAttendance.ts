@@ -7,7 +7,7 @@ type Translations = typeof messages.en;
 export const trainerNavigationPages = ["dashboard", "notifications"] as const;
 
 export function canManageAttendanceForRole(role: "member" | "trainer" | "staff" | "admin"): boolean {
-  return role === "trainer" || role === "admin";
+  return role === "admin";
 }
 
 export function memberCanCheckIn(item: MemberAttendance): boolean {

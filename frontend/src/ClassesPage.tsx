@@ -4,6 +4,7 @@ import { formatLocalizedDate } from "./dateFormat";
 import ClassArtwork from "./ClassArtwork";
 import { localizedClassType } from "./classTypeLabels";
 import ActionIcon from "./ActionIcon";
+import { formatClassCount, localizedDifficulty } from "./classLabels";
 
 type Translations = typeof messages.en;
 
@@ -83,7 +84,7 @@ export default function ClassesPage(props: ClassesPageProps) {
           />
           <span className="search-shortcut" aria-hidden="true">⌕</span>
         </label>
-        <span className="classes-count">{props.classes.length} {t.classes.toLowerCase()}</span>
+        <span className="classes-count">{formatClassCount(props.classes.length, props.language, t)}</span>
       </div>
 
       <div className="class-filter-row" role="group" aria-label={t.classFilters}>
@@ -106,7 +107,7 @@ export default function ClassesPage(props: ClassesPageProps) {
           <span>{t.classDifficulty}</span>
           <select value={props.difficultyFilter} onChange={(event) => props.onDifficultyFilterChange(event.target.value)}>
             <option value="">{t.allDifficulties}</option>
-            {props.difficulties.map((difficulty) => <option key={difficulty} value={difficulty}>{difficulty}</option>)}
+            {props.difficulties.map((difficulty) => <option key={difficulty} value={difficulty}>{localizedDifficulty(difficulty, t)}</option>)}
           </select>
         </label>}
         {props.branches.length > 0 && <label className="class-filter-control">
@@ -256,7 +257,7 @@ function ClassCard(props: {
           <span className="class-trainer-meta"><span className="trainer-avatar">{gymClass.trainer.slice(0, 1).toUpperCase()}</span><span><small>{t.trainer}</small>{gymClass.trainer || t.notAvailable}</span></span><i />
           {gymClass.branch_name && <><span className="class-meta-item"><small>{t.branch}</small>{gymClass.branch_name}</span><i /></>}
           {(gymClass.exact_location || gymClass.location)?.trim() && <><span className="class-meta-item"><small>{t.location}</small>{gymClass.exact_location || gymClass.location}</span><i /></>}
-          {gymClass.difficulty_level?.trim() && <><span className="class-meta-item"><small>{t.classDifficulty}</small>{gymClass.difficulty_level}</span><i /></>}
+          {gymClass.difficulty_level?.trim() && <><span className="class-meta-item"><small>{t.classDifficulty}</small>{localizedDifficulty(gymClass.difficulty_level, t)}</span><i /></>}
           <span className="class-meta-item"><small>{t.duration}</small>{gymClass.duration_minutes} {t.minutes}</span>
           <span className="class-meta-item class-price-meta"><small>{t.price}</small>{price}</span>
         </div>

@@ -16,10 +16,10 @@ async function loadHelpers() {
   return import(`data:text/javascript;base64,${Buffer.from(compiled).toString("base64")}`);
 }
 
-test("Trainer navigation stays limited to the dashboard and notifications", async () => {
+test("Trainer navigation stays limited to the dashboard and notifications, with no manual attendance authority", async () => {
   const { trainerNavigationPages, canManageAttendanceForRole } = await loadHelpers();
   assert.deepEqual(trainerNavigationPages, ["dashboard", "notifications"]);
-  assert.equal(canManageAttendanceForRole("trainer"), true);
+  assert.equal(canManageAttendanceForRole("trainer"), false);
   assert.equal(canManageAttendanceForRole("admin"), true);
   assert.equal(canManageAttendanceForRole("staff"), false);
   assert.equal(canManageAttendanceForRole("member"), false);

@@ -421,8 +421,31 @@ class PgGuestPass(PostgresBase):
     __tablename__ = "guest_passes"
     __table_args__ = (
         UniqueConstraint("code_hash", name="guest_passes_code_hash_key"),
+        CheckConstraint(
+            "(redeemed_by_member_id IS NULL) = (booking_id IS NULL)",
+            name="guest_passes_redemption_link_pair_check",
+        ),
+        CheckConstraint(
+            "redeemed_by_member_id IS NULL OR redeemed_by_member_id <> member_id",
+            name="guest_passes_not_self_redeemed_check",
+        ),
+        CheckConstraint(
+            "booking_id IS NULL OR redeemed_at IS NOT NULL",
+            name="guest_passes_booking_redeemed_check",
+        ),
         Index("guest_passes_member_created_idx", "member_id", text("created_at DESC")),
         Index("guest_passes_expiry_idx", "expires_at"),
+        Index(
+            "guest_passes_recipient_redeemed_idx",
+            "redeemed_by_member_id", text("redeemed_at DESC"),
+            postgresql_where=text("redeemed_by_member_id IS NOT NULL"),
+            sqlite_where=text("redeemed_by_member_id IS NOT NULL"),
+        ),
+        Index(
+            "guest_passes_booking_id_key", "booking_id", unique=True,
+            postgresql_where=text("booking_id IS NOT NULL"),
+            sqlite_where=text("booking_id IS NOT NULL"),
+        ),
     )
 
     id: Mapped[int] = mapped_column("pass_id", Integer, Identity(), primary_key=True)
@@ -432,6 +455,13 @@ class PgGuestPass(PostgresBase):
     redeemed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     redeemed_by_user_id: Mapped[int | None] = mapped_column(
         ForeignKey("users.user_id", ondelete="SET NULL"), nullable=True
+    )
+    # Nullable for legacy redemptions whose recipient and booking were never recorded.
+    redeemed_by_member_id: Mapped[int | None] = mapped_column(
+        ForeignKey("members.member_id", ondelete="RESTRICT"), nullable=True
+    )
+    booking_id: Mapped[int | None] = mapped_column(
+        ForeignKey("bookings.booking_id", ondelete="RESTRICT"), nullable=True
     )
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
 

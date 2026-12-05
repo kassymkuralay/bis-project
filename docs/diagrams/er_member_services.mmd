@@ -9,6 +9,7 @@ erDiagram
     members ||--o{ payment_methods : saves
     members ||--o{ guest_passes : owns
     users |o--o{ guest_passes : redeemed_by
+    members |o--o{ guest_passes : redeemed_by_member
 
     notifications {
     integer notification_id PK
@@ -35,6 +36,8 @@ erDiagram
     timestamptz expires_at
     timestamptz redeemed_at "nullable"
     integer redeemed_by_user_id FK "nullable; users.user_id"
+    integer redeemed_by_member_id FK "nullable; members.member_id; week18 migration"
+    integer booking_id FK, UK "nullable; bookings.booking_id; week18 migration"
     timestamptz created_at
     }
     payment_methods {

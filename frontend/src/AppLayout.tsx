@@ -3,6 +3,8 @@ import type { MouseEvent, ReactNode } from "react";
 import type { Language, User } from "./types";
 import { messages } from "./i18n";
 import BackToTopButton from "./BackToTopButton";
+import GlobalSearch from "./GlobalSearch";
+import type { GymClass } from "./types";
 
 export type AppPage =
   | "dashboard"
@@ -48,6 +50,9 @@ interface AppLayoutProps {
   onLogin: () => void;
   onRegister: () => void;
   onAccount: () => void;
+  onSelectSearchClass: (gymClass: GymClass) => void;
+  onSelectSearchTrainer: (trainerId: number) => void;
+  onSelectSearchBranch: (branchId: number) => void;
 }
 
 function Icon({ page }: { page: AppPage }) {
@@ -227,6 +232,13 @@ export default function AppLayout(props: AppLayoutProps) {
               onClick={(event) => handleNavigate(event, item.page)}
             >{item.label}</a>)}
           </nav>}
+          <GlobalSearch
+            language={props.language}
+            t={props.t}
+            onSelectClass={props.onSelectSearchClass}
+            onSelectTrainer={props.onSelectSearchTrainer}
+            onSelectBranch={props.onSelectSearchBranch}
+          />
           {props.user && <span className="mobile-role-tag">{roleLabel(props.user.role, props.t)}</span>}
           {props.user ? (
             <div className="topbar-account-area">

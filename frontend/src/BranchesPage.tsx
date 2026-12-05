@@ -17,6 +17,8 @@ export default function BranchesPage(props: {
   classes: GymClass[];
   classesLoading: boolean;
   onViewClasses: (branchId: number) => void;
+  focusBranchId?: number | null;
+  onBranchFocusHandled?: () => void;
 }) {
   const translationsRef = useRef(props.t);
   translationsRef.current = props.t;
@@ -45,6 +47,15 @@ export default function BranchesPage(props: {
     finally { setLoading(false); }
   }, [props.manager, props.token]);
   useEffect(() => { void load(); }, [load]);
+
+  useEffect(() => {
+    if (props.focusBranchId == null || loading) return;
+    const target = document.getElementById(`branch-${props.focusBranchId}`);
+    if (!target) return;
+    target.scrollIntoView({ behavior: "smooth", block: "center" });
+    target.focus({ preventScroll: true });
+    props.onBranchFocusHandled?.();
+  }, [props.focusBranchId, loading, items]);
 
   function edit(item?: Branch) {
     setEditing(item?.id ?? null);
@@ -83,7 +94,7 @@ export default function BranchesPage(props: {
       <div className="editor-actions"><button className="submit-button compact" disabled={busy}>{busy ? props.t.saving : props.t.saveBranch}</button><button className="text-button" type="button" onClick={() => setFormOpen(false)}>{props.t.discard}</button></div>
     </form>}
     {loading ? <div className="dashboard-empty" role="status">{props.t.loading}</div> : loadFailed ? null : items.length === 0 ? <div className="dashboard-empty"><strong>{props.t.noBranches}</strong></div> : <div className="expansion-card-grid">
-      {items.map((item) => <article className="profile-page-card expansion-card" key={item.id}>
+      {items.map((item) => <article className="profile-page-card expansion-card" id={`branch-${item.id}`} tabIndex={-1} key={item.id}>
         <div className="expansion-card-heading"><div><span className="section-kicker">{props.t.branch}</span><h3>{item.branch_name}</h3></div>{props.manager && <button className="text-button" type="button" onClick={() => edit(item)}>{props.t.editBranch}</button>}</div>
         {item.description && <p>{item.description}</p>}
         <dl className="expansion-definition-grid">

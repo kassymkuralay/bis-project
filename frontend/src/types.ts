@@ -58,6 +58,12 @@ export interface Trainer {
   review_count?: number;
 }
 
+export interface CatalogSearchResults {
+  classes: GymClass[];
+  trainers: Pick<Trainer, "id" | "full_name" | "specialization">[];
+  branches: Pick<Branch, "id" | "branch_name" | "address" | "city">[];
+}
+
 export interface TrainerDraft {
   full_name: string;
   specialization: string;
@@ -72,7 +78,7 @@ export interface Booking {
   status: string;
   created_at: string | null;
   gym_class: GymClass;
-  booking_type?: "single_session" | "membership" | "free";
+  booking_type?: "single_session" | "membership" | "free" | "guest_pass";
   membership_name?: string | null;
 }
 
@@ -96,7 +102,7 @@ export interface MyBookingPayment {
   price: string; // Decimal from the backend arrives as a string, e.g. "3000.00"
   payment_status: PaymentStatus;
   paid_at: string | null;
-  booking_type?: "single_session" | "membership" | "free";
+  booking_type?: "single_session" | "membership" | "free" | "guest_pass";
   membership_name?: string | null;
 }
 
@@ -272,7 +278,7 @@ export interface AdminBookingRecord {
   trainer: string;
 }
 
-export type NotificationKind = "booking_confirmed" | "booking_cancelled" | "payment_confirmed" | "payment_refunded" | "payment_failed" | "class_changed" | "membership_purchased" | "membership_upgraded" | "membership_downgrade_scheduled" | "membership_plan_change_cancelled" | "membership_renewed" | "membership_cancelled" | "membership_reactivated" | "membership_expiration_reminder" | "membership_expired" | "membership_plan_change_applied" | "other";
+export type NotificationKind = "booking_confirmed" | "booking_cancelled" | "guest_pass_redeemed" | "payment_confirmed" | "payment_refunded" | "payment_failed" | "class_changed" | "membership_purchased" | "membership_upgraded" | "membership_downgrade_scheduled" | "membership_plan_change_cancelled" | "membership_renewed" | "membership_cancelled" | "membership_reactivated" | "membership_expiration_reminder" | "membership_expired" | "membership_plan_change_applied" | "other";
 
 export interface AppNotification {
   id: number;
@@ -295,9 +301,29 @@ export interface GuestPass {
   code: string | null;
 }
 
-export interface GuestPassRedemption {
-  status: "redeemed";
-  redeemed_at: string;
+export interface GuestPassValidation {
+  valid: true;
+  class_id: number;
+  original_price: string;
+  final_price: string;
+  currency: "KZT";
+  expires_at: string;
+}
+
+export interface AdminGuestPassRecord {
+  id: number;
+  status: "active" | "redeemed" | "expired";
+  created_at: string;
+  expires_at: string;
+  redeemed_at: string | null;
+  issuer_member_id: number;
+  issuer_name: string;
+  recipient_member_id: number | null;
+  recipient_name: string | null;
+  booking_id: number | null;
+  class_id: number | null;
+  class_name: string | null;
+  class_starts_at: string | null;
 }
 
 export interface ClassReview {

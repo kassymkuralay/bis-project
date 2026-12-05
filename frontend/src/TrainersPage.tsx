@@ -32,6 +32,8 @@ export default function TrainersPage(props: {
   onViewClass: (gymClass: GymClass) => void;
   onRetry: () => void;
   onBrowseTrainerClasses: (trainerId: number) => void;
+  openTrainerRequest?: { id: number; sequence: number } | null;
+  onTrainerRequestHandled?: () => void;
 }) {
   const [search, setSearch] = useState("");
   const [selectedTrainerId, setSelectedTrainerId] = useState<number | null>(null);
@@ -49,6 +51,13 @@ export default function TrainersPage(props: {
     .sort((first, second) => Date.parse(first.starts_at) - Date.parse(second.starts_at)) : [];
   const selectedBranchIds = new Set(selectedClasses.map((item) => item.branch_id).filter((id): id is number => id != null));
   const selectedBranches = props.branches.filter((branch) => selectedBranchIds.has(branch.id));
+
+  useEffect(() => {
+    const request = props.openTrainerRequest;
+    if (!request || !props.trainers.some((trainer) => trainer.id === request.id)) return;
+    setSelectedTrainerId(request.id);
+    props.onTrainerRequestHandled?.();
+  }, [props.openTrainerRequest?.sequence, props.trainers]);
 
   useEffect(() => {
     if (selectedTrainerId === null) return;

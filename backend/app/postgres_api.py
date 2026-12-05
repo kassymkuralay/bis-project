@@ -29,7 +29,7 @@ from pydantic import BaseModel, Field, ValidationError
 from sqlalchemy import bindparam, case, delete, func, literal, or_, select, text, update
 from sqlalchemy.exc import IntegrityError, NoSuchTableError
 from sqlalchemy import inspect
-from sqlalchemy.orm import Session, joinedload, load_only, selectinload
+from sqlalchemy.orm import Session, aliased, joinedload, load_only, selectinload
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.dialects.sqlite import insert as sqlite_insert
 from starlette.concurrency import run_in_threadpool
@@ -98,8 +98,9 @@ from app.schemas import (
     DemoPaymentSelection,
     DemoVisaCardCreate,
     GuestPassOut,
-    GuestPassRedeemInput,
-    GuestPassRedeemOut,
+    GuestPassValidateInput,
+    GuestPassValidateOut,
+    AdminGuestPassOut,
     GymClassOut,
     LoginInput,
     MembershipCheckoutInput,
@@ -221,7 +222,7 @@ class MyBookingPaymentCompat(BaseModel):
     price: Decimal
     payment_status: str
     paid_at: datetime | None = None
-    booking_type: Literal["single_session", "membership", "free"] = "single_session"
+    booking_type: Literal["single_session", "membership", "free", "guest_pass"] = "single_session"
     membership_name: str | None = None
 
 
@@ -379,6 +380,18 @@ def _require_table(db: Session, table_name: str) -> None:
 def _require_tables(db: Session, *table_names: str) -> None:
     for table_name in table_names:
         _require_table(db, table_name)
+
+
+def _require_guest_pass_booking_schema(db: Session) -> None:
+    _require_table(db, "guest_passes")
+    if not (
+        _column_exists(db, "guest_passes", "redeemed_by_member_id")
+        and _column_exists(db, "guest_passes", "booking_id")
+    ):
+        raise HTTPException(
+            status_code=503,
+            detail="Guest Pass booking links are unavailable until the approved additive migration is applied.",
+        )
 
 
 def _bump_session_version(db: Session, user_id: int, *, deactivate: bool = False) -> None:
@@ -1135,15 +1148,23 @@ def _booking_out(item: PgBooking) -> BookingOut:
 
 
 def _attach_booking_payment_context(db: Session, bookings: list[PgBooking]) -> None:
-    if not bookings or not _table_exists(db, "membership_booking_usage"):
+    if not bookings:
         return
-    rows = db.execute(
-        select(PgMembershipBookingUsage.booking_id, PgMembershipPlan.name)
-        .join(PgMembership, PgMembership.id == PgMembershipBookingUsage.membership_id)
-        .join(PgMembershipPlan, PgMembershipPlan.id == PgMembership.plan_id)
-        .where(PgMembershipBookingUsage.booking_id.in_([item.id for item in bookings]))
-    ).all()
-    covered = {booking_id: name for booking_id, name in rows}
+    booking_ids = [item.id for item in bookings]
+    guest_pass_booking_ids: set[int] = set()
+    if _table_exists(db, "guest_passes") and _column_exists(db, "guest_passes", "booking_id"):
+        guest_pass_booking_ids = set(db.scalars(
+            select(PgGuestPass.booking_id).where(PgGuestPass.booking_id.in_(booking_ids))
+        ).all())
+    covered: dict[int, str] = {}
+    if _table_exists(db, "membership_booking_usage"):
+        rows = db.execute(
+            select(PgMembershipBookingUsage.booking_id, PgMembershipPlan.name)
+            .join(PgMembership, PgMembership.id == PgMembershipBookingUsage.membership_id)
+            .join(PgMembershipPlan, PgMembershipPlan.id == PgMembership.plan_id)
+            .where(PgMembershipBookingUsage.booking_id.in_(booking_ids))
+        ).all()
+        covered = {booking_id: name for booking_id, name in rows}
     snapshots: dict[int, str | None] = {}
     covered_ids = list(covered)
     if covered_ids and _table_exists(db, "membership_booking_event_links") and _table_exists(db, "booking_events"):
@@ -1165,9 +1186,10 @@ def _attach_booking_payment_context(db: Session, bookings: list[PgBooking]) -> N
     for booking in bookings:
         membership_name = snapshots.get(booking.id, covered.get(booking.id))
         is_membership_booking = booking.id in covered
-        setattr(booking, "_booking_type", "membership" if is_membership_booking else (
+        setattr(booking, "_booking_type", "guest_pass" if booking.id in guest_pass_booking_ids else (
+            "membership" if is_membership_booking else (
             "free" if booking.gym_class.price is None or booking.gym_class.price <= 0 else "single_session"
-        ))
+        )))
         if booking.id in covered and booking.id in snapshots and snapshots[booking.id] is None:
             # The migration links older covered bookings without inventing the
             # historical plan name. Keep the booking type while leaving its
@@ -1334,6 +1356,7 @@ def _canonical_notification_kind(value: str | None) -> str:
         "booked": "booking_confirmed",
         "booking_created": "booking_confirmed",
         "booking_confirmed": "booking_confirmed",
+        "guest_pass_redeemed": "guest_pass_redeemed",
         "cancellation": "booking_cancelled",
         "cancelled": "booking_cancelled",
         "canceled": "booking_cancelled",
@@ -2044,38 +2067,90 @@ def list_classes(
 @router.get("/api/search")
 def search_all(
     db: DbSession,
-    user: PgCurrentUser,
-    q: str = Query(min_length=1, max_length=100),
+    q: str = Query(default="", max_length=100),
 ) -> dict[str, list[dict[str, Any]]]:
-    pattern = f"%{q.strip()}%"
-    class_rows = db.scalars(
-        select(PgClass)
-        .options(joinedload(PgClass.trainer_record))
-        .outerjoin(PgClass.trainer_record)
-        .where(or_(PgClass.title.ilike(pattern), PgTrainer.full_name.ilike(pattern)))
-        .order_by(PgClass.starts_at)
-        .limit(20)
+    """Search public catalog data for guests and signed-in users.
+
+    Results deliberately contain only classes, trainers, and active branches.
+    In particular, this public endpoint never returns member records or
+    trainer contact details. Empty/whitespace queries are a successful empty
+    result and do not issue catalog queries.
+    """
+    cleaned = q.strip()
+    empty = {"classes": [], "trainers": [], "branches": []}
+    if not cleaned:
+        return empty
+
+    # Treat SQL wildcard characters as literal search text. ILIKE provides
+    # case-insensitive partial matching in PostgreSQL.
+    escaped = cleaned.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
+    pattern = f"%{escaped}%"
+    escape = "\\"
+
+    statement, tables = _class_schedule_statement(db)
+    class_conditions = [
+        PgClass.title.ilike(pattern, escape=escape),
+        PgClass.trainer_record.has(PgTrainer.full_name.ilike(pattern, escape=escape)),
+    ]
+    if tables["class_details"]:
+        class_conditions.append(PgClassDetails.class_type.ilike(pattern, escape=escape))
+    class_branch_data_available = tables["class_details"] and tables["branches"]
+    if class_branch_data_available:
+        class_conditions.extend((
+            PgBranch.name.ilike(pattern, escape=escape),
+            PgBranch.address.ilike(pattern, escape=escape),
+            PgBranch.city.ilike(pattern, escape=escape),
+        ))
+    now = _naive_utc(datetime.now(timezone.utc))
+    class_rows = db.execute(
+        statement.where(
+            PgClass.starts_at >= now,
+            or_(*class_conditions),
+            *([PgBranch.is_active.is_(True)] if class_branch_data_available else []),
+        )
+        .order_by(PgClass.starts_at, PgClass.id)
+        .limit(8)
     ).unique().all()
-    classes = [_class_out(item).model_dump(mode="json") for item in _attach_class_details(db, list(class_rows))]
-    trainers: list[dict[str, Any]] = []
-    members: list[dict[str, Any]] = []
-    if _normal_role(user.role) in {"staff", "admin"}:
-        trainer_rows = db.scalars(
-            select(PgTrainer)
-            .where(or_(PgTrainer.full_name.ilike(pattern), PgTrainer.specialization.ilike(pattern)))
-            .order_by(PgTrainer.full_name)
-            .limit(20)
+    classes = [
+        _class_out(_class_from_schedule_row(row)).model_dump(mode="json")
+        for row in class_rows
+    ]
+
+    trainer_rows = db.scalars(
+        select(PgTrainer)
+        .where(or_(
+            PgTrainer.full_name.ilike(pattern, escape=escape),
+            PgTrainer.specialization.ilike(pattern, escape=escape),
+        ))
+        .order_by(PgTrainer.full_name, PgTrainer.id)
+        .limit(8)
+    ).all()
+    trainers = [
+        {"id": item.id, "full_name": item.full_name, "specialization": item.specialization}
+        for item in trainer_rows
+    ]
+
+    branches: list[dict[str, Any]] = []
+    if _table_exists(db, "branches"):
+        branch_rows = db.scalars(
+            select(PgBranch)
+            .where(
+                PgBranch.is_active.is_(True),
+                or_(
+                    PgBranch.name.ilike(pattern, escape=escape),
+                    PgBranch.address.ilike(pattern, escape=escape),
+                    PgBranch.city.ilike(pattern, escape=escape),
+                ),
+            )
+            .order_by(PgBranch.name, PgBranch.id)
+            .limit(8)
         ).all()
-        trainers = [_trainer_out(item).model_dump(mode="json") for item in trainer_rows]
-        member_rows = db.scalars(
-            select(PgMember)
-            .options(joinedload(PgMember.user))
-            .where(or_(PgMember.full_name.ilike(pattern), PgMember.email.ilike(pattern)))
-            .order_by(PgMember.full_name)
-            .limit(20)
-        ).all()
-        members = [_user_out(item.user, item).model_dump(mode="json") for item in member_rows]
-    return {"classes": classes, "trainers": trainers, "members": members}
+        branches = [
+            {"id": item.id, "branch_name": item.name, "address": item.address, "city": item.city}
+            for item in branch_rows
+        ]
+
+    return {"classes": classes, "trainers": trainers, "branches": branches}
 
 
 def _load_class(db: Session, class_id: int, *, lock: bool = False) -> PgClass | None:
@@ -2401,8 +2476,16 @@ def book_class(
         raise HTTPException(status_code=409, detail="This class has already started or has no valid start time.")
 
     membership: PgMembership | None = None
+    guest_pass: PgGuestPass | None = None
+    guest_pass_now: datetime | None = None
     class_details = _class_metadata(db, class_id)
-    if payload.membership_id is not None:
+    guest_pass_code = payload.guest_pass_code.get_secret_value() if payload.guest_pass_code else None
+    if guest_pass_code is not None:
+        guest_pass, guest_pass_now = _load_unredeemed_guest_pass(
+            db, guest_pass_code, member.id, lock=True
+        )
+        _release_member_holds(db, member.id, class_id)
+    elif payload.membership_id is not None:
         _require_tables(db, "memberships", "membership_plans", "class_details", "membership_booking_usage")
         membership = db.scalar(
             select(PgMembership).where(
@@ -2426,7 +2509,7 @@ def book_class(
         # If this member has an open individual checkout for the same class,
         # release its hold. A later successful provider event will be refunded.
         _release_member_holds(db, member.id, class_id)
-    else:
+    elif guest_pass is None:
         if class_details is not None and _table_exists(db, "memberships"):
             eligible = _eligible_member_membership(
                 db, member.id, application_date(class_start), class_details.branch_id
@@ -2438,7 +2521,8 @@ def book_class(
         if membership is None and gym_class.price is not None and gym_class.price > 0:
             raise HTTPException(status_code=409, detail="Use secure checkout before booking this paid class.")
 
-    _expire_stale_member_holds(db, member.id, class_id)
+    if guest_pass is None:
+        _expire_stale_member_holds(db, member.id, class_id)
 
     active = db.scalar(
         select(PgBooking)
@@ -2468,6 +2552,15 @@ def book_class(
         .limit(1)
         .with_for_update()
     )
+    if prior is not None and guest_pass is not None:
+        prior_guest_pass = db.scalar(
+            select(PgGuestPass.id).where(PgGuestPass.booking_id == prior.id).limit(1)
+        )
+        if prior_guest_pass is not None:
+            raise HTTPException(
+                status_code=409,
+                detail="A cancelled guest-pass booking cannot be reused for another free booking.",
+            )
     if prior is None:
         booking = PgBooking(member_id=member.id, gym_class_id=class_id, status="confirmed")
         db.add(booking)
@@ -2489,6 +2582,21 @@ def book_class(
             db.add(PgMembershipBookingUsage(booking_id=booking.id, membership_id=membership.id))
         else:
             usage.membership_id = membership.id
+    if guest_pass is not None:
+        try:
+            db.flush()
+        except IntegrityError as exc:
+            db.rollback()
+            raise HTTPException(status_code=409, detail="You already booked this class.") from exc
+        guest_pass.redeemed_at = guest_pass_now or datetime.now(timezone.utc)
+        guest_pass.redeemed_by_user_id = user.id
+        guest_pass.redeemed_by_member_id = member.id
+        guest_pass.booking_id = booking.id
+        issuer_user_id = db.scalar(
+            select(PgMember.user_id).where(PgMember.id == guest_pass.member_id)
+        )
+        if issuer_user_id is not None:
+            _write_notification(db, issuer_user_id, "guest_pass_redeemed", gym_class)
     try:
         db.flush()
     except IntegrityError as exc:
@@ -2687,10 +2795,10 @@ def trainer_dashboard(
             booked_count=booked_count,
             available_seats=max(0, gym_class.capacity - capacity_in_use),
             attended_count=sum(row.status == "attended" for row in participant_rows),
-            can_view_check_in_code=in_window and role in {"trainer", "admin"},
+            can_view_check_in_code=in_window and role == "trainer",
             can_mark_attendance=(
                 now >= start_at - timedelta(minutes=15)
-                and role in {"trainer", "admin"}
+                and role == "admin"
             ),
             participants=participant_rows,
         )
@@ -2703,7 +2811,7 @@ def trainer_dashboard(
 def trainer_checkin_code(
     class_id: int,
     db: DbSession,
-    user: Annotated[PgUser, Depends(require_pg_roles("trainer", "admin"))],
+    user: Annotated[PgUser, Depends(require_pg_roles("trainer"))],
 ) -> TrainerCheckInCodeOut:
     _require_tables(db, "class_checkin_codes")
     gym_class = _trainer_owned_class(db, class_id, user, lock=True)
@@ -2711,15 +2819,41 @@ def trainer_checkin_code(
     starts_at, expires_at, in_window = _checkin_window(gym_class, now)
     if not in_window:
         raise HTTPException(status_code=409, detail="The check-in code is available from 15 minutes before until 15 minutes after class start.")
-    code_row = db.get(PgClassCheckinCode, class_id, with_for_update=True)
-    if code_row is None:
-        code_row = PgClassCheckinCode(
-            class_id=class_id,
-            code=f"{secrets.randbelow(1_000_000):06d}",
-            generated_by_user_id=user.id,
-            generated_at=now,
+    # Serialize code selection across classes, then avoid a six-digit collision
+    # with every other code whose class is in its active check-in window.
+    if db.get_bind().dialect.name == "postgresql":
+        db.execute(text("SELECT pg_advisory_xact_lock(:key)"), {"key": 0x475950415353})
+    active_codes = set(db.scalars(
+        select(PgClassCheckinCode.code)
+        .join(PgClass, PgClass.id == PgClassCheckinCode.class_id)
+        .where(
+            PgClass.id != class_id,
+            PgClass.starts_at >= _naive_utc(now - timedelta(minutes=15)),
+            PgClass.starts_at <= _naive_utc(now + timedelta(minutes=15)),
         )
-        db.add(code_row)
+    ).all())
+    code_row = db.get(PgClassCheckinCode, class_id, with_for_update=True)
+    if code_row is None or code_row.code in active_codes:
+        candidate = None
+        for _attempt in range(100):
+            candidate = f"{secrets.randbelow(1_000_000):06d}"
+            if candidate not in active_codes:
+                break
+        else:
+            db.rollback()
+            raise HTTPException(status_code=503, detail="A unique check-in code could not be generated. Try again.")
+        if code_row is None:
+            code_row = PgClassCheckinCode(
+                class_id=class_id,
+                code=candidate,
+                generated_by_user_id=user.id,
+                generated_at=now,
+            )
+            db.add(code_row)
+        else:
+            code_row.code = candidate
+            code_row.generated_by_user_id = user.id
+            code_row.generated_at = now
         db.commit()
         db.refresh(code_row)
     return TrainerCheckInCodeOut(
@@ -2739,9 +2873,9 @@ def mark_attendance(
     booking_id: int,
     payload: AttendanceMarkInput,
     db: DbSession,
-    user: Annotated[PgUser, Depends(require_pg_roles("trainer", "admin"))],
+    user: Annotated[PgUser, Depends(require_pg_roles("admin"))],
 ) -> AttendanceParticipantOut:
-    """Let the class Trainer or an Admin set or clear one participant's attendance."""
+    """Let an Admin correct one participant's attendance in exceptional cases."""
     _require_tables(db, "class_attendance")
     # Same lock order as member check-in (booking, then class) to avoid deadlocks.
     booking = db.scalar(select(PgBooking).where(PgBooking.id == booking_id).with_for_update())
@@ -2978,6 +3112,15 @@ def my_booking_history(db: DbSession, user: PgCurrentUser) -> list[BookingHistor
             ).all()
         }
     all_booking_ids = {event.booking_id for event in events} | {item.id for item in old_rows}
+    guest_pass_booking_ids: set[int] = set()
+    if (
+        all_booking_ids
+        and _table_exists(db, "guest_passes")
+        and _column_exists(db, "guest_passes", "booking_id")
+    ):
+        guest_pass_booking_ids = set(db.scalars(
+            select(PgGuestPass.booking_id).where(PgGuestPass.booking_id.in_(all_booking_ids))
+        ).all())
     if all_booking_ids and _table_exists(db, "membership_booking_usage"):
         booking_membership = {
             booking_id: (membership_id, plan_name)
@@ -3001,9 +3144,10 @@ def my_booking_history(db: DbSession, user: PgCurrentUser) -> list[BookingHistor
             status=_booking_status(event.status),
             created_at=_utc(event.occurred_at),
             gym_class=_class_out(event.gym_class),
-            booking_type="membership" if linked or usage else (
+            booking_type="guest_pass" if event.booking_id in guest_pass_booking_ids else (
+                "membership" if linked or usage else (
                 "free" if event.gym_class.price is None or event.gym_class.price <= 0 else "single_session"
-            ),
+            )),
             membership_name=membership_name,
         ))
     for item in old_rows:
@@ -3016,22 +3160,27 @@ def my_booking_history(db: DbSession, user: PgCurrentUser) -> list[BookingHistor
             status=_booking_status(item.status),
             created_at=None,
             gym_class=_class_out(item.gym_class),
-            booking_type="membership" if usage else (
+            booking_type="guest_pass" if item.id in guest_pass_booking_ids else (
+                "membership" if usage else (
                 "free" if item.gym_class.price is None or item.gym_class.price <= 0 else "single_session"
-            ),
+            )),
             membership_name=usage[1] if usage else None,
         ))
     return result
 
 
+def _guest_pass_status(item: PgGuestPass, now: datetime | None = None) -> Literal["active", "redeemed", "expired"]:
+    current = now or datetime.now(timezone.utc)
+    if item.redeemed_at is not None:
+        return "redeemed"
+    return "expired" if (_utc(item.expires_at) or current) <= current else "active"
+
+
 def _guest_pass_out(item: PgGuestPass, *, code: str | None = None) -> GuestPassOut:
     now = datetime.now(timezone.utc)
-    status_value = "redeemed" if item.redeemed_at is not None else (
-        "expired" if (_utc(item.expires_at) or now) <= now else "active"
-    )
     return GuestPassOut(
         id=item.id,
-        status=status_value,
+        status=_guest_pass_status(item, now),
         created_at=_utc(item.created_at) or now,
         expires_at=_utc(item.expires_at) or now,
         redeemed_at=_utc(item.redeemed_at),
@@ -3039,9 +3188,30 @@ def _guest_pass_out(item: PgGuestPass, *, code: str | None = None) -> GuestPassO
     )
 
 
+def _load_unredeemed_guest_pass(
+    db: Session, code: str, recipient_member_id: int, *, lock: bool = False
+) -> tuple[PgGuestPass, datetime]:
+    _require_guest_pass_booking_schema(db)
+    digest = hashlib.sha256(code.encode("utf-8")).hexdigest()
+    statement = select(PgGuestPass).where(PgGuestPass.code_hash == digest)
+    if lock:
+        statement = statement.with_for_update()
+    item = db.scalar(statement)
+    if item is None:
+        raise HTTPException(status_code=404, detail="This guest pass is invalid.")
+    now = datetime.now(timezone.utc)
+    if item.redeemed_at is not None or item.booking_id is not None or item.redeemed_by_member_id is not None:
+        raise HTTPException(status_code=409, detail="This guest pass has already been used.")
+    if (_utc(item.expires_at) or now) <= now:
+        raise HTTPException(status_code=409, detail="This guest pass has expired.")
+    if item.member_id == recipient_member_id:
+        raise HTTPException(status_code=409, detail="You cannot redeem your own guest pass.")
+    return item, now
+
+
 @router.get("/api/me/guest-passes", response_model=list[GuestPassOut])
 def my_guest_passes(db: DbSession, user: PgCurrentUser) -> list[GuestPassOut]:
-    _require_table(db, "guest_passes")
+    _require_guest_pass_booking_schema(db)
     member = _member_required(db, user)
     passes = db.scalars(
         select(PgGuestPass)
@@ -3054,11 +3224,28 @@ def my_guest_passes(db: DbSession, user: PgCurrentUser) -> list[GuestPassOut]:
 
 @router.post("/api/me/guest-passes", response_model=GuestPassOut, status_code=201)
 def create_guest_pass(db: DbSession, user: PgCurrentUser) -> GuestPassOut:
-    _require_table(db, "guest_passes")
+    _require_guest_pass_booking_schema(db)
+    _require_table(db, "memberships")
     member = _member_required(db, user)
+    _refresh_membership_lifecycle(db, member.id)
     # Serialize pass issuance per member to make the active-pass limit reliable.
     db.scalar(select(PgMember).where(PgMember.id == member.id).with_for_update())
     now = datetime.now(timezone.utc)
+    today = application_today()
+    active_membership = db.scalar(
+        select(PgMembership)
+        .where(
+            PgMembership.member_id == member.id,
+            PgMembership.status == "active",
+            PgMembership.start_date <= today,
+            PgMembership.end_date >= today,
+        )
+        .order_by(PgMembership.id.desc())
+        .with_for_update()
+    )
+    if active_membership is None:
+        db.rollback()
+        raise HTTPException(status_code=403, detail="An active membership is required to create a guest pass.")
     active_count = db.scalar(
         select(func.count(PgGuestPass.id)).where(
             PgGuestPass.member_id == member.id,
@@ -3082,30 +3269,91 @@ def create_guest_pass(db: DbSession, user: PgCurrentUser) -> GuestPassOut:
     return _guest_pass_out(item, code=code)
 
 
-@router.post("/api/guest-passes/redeem", response_model=GuestPassRedeemOut)
-def redeem_guest_pass(
-    payload: GuestPassRedeemInput,
+@router.post("/api/classes/{class_id}/guest-pass/validate", response_model=GuestPassValidateOut)
+def validate_guest_pass_for_class(
+    class_id: int,
+    payload: GuestPassValidateInput,
     db: DbSession,
-    _manager: PgManagers,
-) -> GuestPassRedeemOut:
-    _require_table(db, "guest_passes")
-    digest = hashlib.sha256(payload.code.encode("utf-8")).hexdigest()
-    item = db.scalar(
-        select(PgGuestPass).where(PgGuestPass.code_hash == digest).with_for_update()
+    user: Annotated[PgUser, Depends(require_pg_roles("member"))],
+) -> GuestPassValidateOut:
+    member = _member_required(db, user)
+    gym_class = _load_class(db, class_id)
+    if gym_class is None:
+        raise HTTPException(status_code=404, detail="This class could not be found.")
+    class_start = _utc(gym_class.starts_at)
+    if class_start is None or class_start <= datetime.now(timezone.utc):
+        raise HTTPException(status_code=409, detail="This class has already started or has no valid start time.")
+    guest_pass, _now = _load_unredeemed_guest_pass(db, payload.code.get_secret_value(), member.id)
+    if _active_booking_count(db, class_id) >= gym_class.capacity:
+        raise HTTPException(status_code=409, detail="This class is full.")
+    active = db.scalar(select(PgBooking.id).where(
+        PgBooking.member_id == member.id,
+        PgBooking.gym_class_id == class_id,
+        _active_expression(),
+    ).limit(1))
+    if active is not None:
+        raise HTTPException(status_code=409, detail="You already booked this class.")
+    return GuestPassValidateOut(
+        class_id=class_id,
+        original_price=gym_class.price or Decimal("0.00"),
+        final_price=Decimal("0.00"),
+        expires_at=_utc(guest_pass.expires_at) or datetime.now(timezone.utc),
     )
-    if item is None:
-        raise HTTPException(status_code=404, detail="This guest pass is invalid.")
+
+
+@router.post("/api/guest-passes/redeem", status_code=410)
+def legacy_guest_pass_redeem(_user: PgCurrentUser) -> None:
+    """Prevent the old front-desk flow from consuming a pass without a booking."""
+    raise HTTPException(
+        status_code=410,
+        detail="Guest passes are redeemed by a Member when confirming a class booking.",
+    )
+
+
+@router.get("/api/admin/guest-passes", response_model=list[AdminGuestPassOut])
+def admin_guest_pass_history(
+    db: DbSession, _admin: PgAdmins
+) -> list[AdminGuestPassOut]:
+    _require_guest_pass_booking_schema(db)
+    issuer = aliased(PgMember)
+    recipient = aliased(PgMember)
+    rows = db.execute(
+        select(
+            PgGuestPass,
+            issuer.full_name,
+            recipient.id,
+            recipient.full_name,
+            PgBooking.id,
+            PgClass.id,
+            PgClass.title,
+            PgClass.starts_at,
+        )
+        .join(issuer, issuer.id == PgGuestPass.member_id)
+        .outerjoin(recipient, recipient.id == PgGuestPass.redeemed_by_member_id)
+        .outerjoin(PgBooking, PgBooking.id == PgGuestPass.booking_id)
+        .outerjoin(PgClass, PgClass.id == PgBooking.gym_class_id)
+        .order_by(PgGuestPass.created_at.desc(), PgGuestPass.id.desc())
+        .limit(200)
+    ).all()
     now = datetime.now(timezone.utc)
-    if item.redeemed_at is not None:
-        raise HTTPException(status_code=409, detail="This guest pass has already been used.")
-    if (_utc(item.expires_at) or now) <= now:
-        raise HTTPException(status_code=409, detail="This guest pass has expired.")
-    item.redeemed_at = now
-    # Associate the redemption with the staff/admin account, while the member
-    # who issued the pass remains separately identified by member_id.
-    item.redeemed_by_user_id = _manager.id
-    db.commit()
-    return GuestPassRedeemOut(status="redeemed", redeemed_at=now)
+    return [
+        AdminGuestPassOut(
+            id=item.id,
+            status=_guest_pass_status(item, now),
+            issuer_member_id=item.member_id,
+            issuer_name=issuer_name,
+            recipient_member_id=recipient_id,
+            recipient_name=recipient_name,
+            booking_id=booking_id,
+            class_id=class_id,
+            class_name=class_name,
+            class_starts_at=_utc(class_starts_at),
+            created_at=_utc(item.created_at) or now,
+            expires_at=_utc(item.expires_at) or now,
+            redeemed_at=_utc(item.redeemed_at),
+        )
+        for item, issuer_name, recipient_id, recipient_name, booking_id, class_id, class_name, class_starts_at in rows
+    ]
 
 
 def _class_review_out(item: PgClassReview) -> ClassReviewOut:
@@ -4536,6 +4784,13 @@ def my_payments(db: DbSession, user: PgCurrentUser) -> list[MyBookingPaymentComp
         .order_by(PgBooking.id.desc())
     ).unique().all()
     membership_booking_names: dict[int, str] = {}
+    guest_pass_booking_ids: set[int] = set()
+    if bookings and _table_exists(db, "guest_passes") and _column_exists(db, "guest_passes", "booking_id"):
+        guest_pass_booking_ids = set(db.scalars(
+            select(PgGuestPass.booking_id).where(
+                PgGuestPass.booking_id.in_([item.id for item in bookings])
+            )
+        ).all())
     if bookings and _table_exists(db, "membership_booking_usage"):
         membership_booking_names = {
             booking_id: plan_name for booking_id, plan_name in db.execute(
@@ -4551,7 +4806,8 @@ def my_payments(db: DbSession, user: PgCurrentUser) -> list[MyBookingPaymentComp
         payment = max(booking.payments, key=lambda row: row.id, default=None)
         membership_name = membership_booking_names.get(booking.id)
         covered_by_membership = membership_name is not None
-        status_value = "free" if price <= 0 else "included" if covered_by_membership else _payment_status(payment.status) if payment else "unpaid"
+        guest_pass_covered = booking.id in guest_pass_booking_ids
+        status_value = "free" if guest_pass_covered or price <= 0 else "included" if covered_by_membership else _payment_status(payment.status) if payment else "unpaid"
         results.append(
             MyBookingPaymentCompat(
                 booking_id=booking.id,
@@ -4561,12 +4817,12 @@ def my_payments(db: DbSession, user: PgCurrentUser) -> list[MyBookingPaymentComp
                 starts_at=_utc(booking.gym_class.starts_at) or booking.gym_class.starts_at,
                 # Paid/refunded receipts retain the actual transaction amount,
                 # including a promo discount, even if the catalogue price changes.
-                price=Decimal("0") if covered_by_membership else (
+                price=Decimal("0") if guest_pass_covered or covered_by_membership else (
                     payment.amount if payment and status_value in {"paid", "refunded"} else price
                 ),
                 payment_status=status_value,
                 paid_at=_utc(payment.paid_at) if payment else None,
-                booking_type="membership" if covered_by_membership else "free" if price <= 0 else "single_session",
+                booking_type="guest_pass" if guest_pass_covered else "membership" if covered_by_membership else "free" if price <= 0 else "single_session",
                 membership_name=membership_name,
             )
         )

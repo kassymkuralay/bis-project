@@ -26,18 +26,18 @@ test("members get personal pages but not management pages", () => {
   }
 });
 
-test("Staff can manage classes but cannot open Member-only pages", () => {
-  for (const page of ["manageClasses", "attendance", "memberships", "guestPass", "branches", "trainers"]) {
+test("Staff can manage classes and read attendance but cannot redeem or view guest passes", () => {
+  for (const page of ["manageClasses", "attendance", "memberships", "branches", "trainers"]) {
     assert.equal(canAccessPageForRole("staff", page), true, page);
   }
-  for (const page of ["bookings", "payments", "reviews", "checkout", "users", "adminBookings", "adminPayments"]) {
+  for (const page of ["bookings", "payments", "reviews", "checkout", "guestPass", "users", "adminBookings", "adminPayments"]) {
     assert.equal(canAccessPageForRole("staff", page), false, page);
   }
   assert.equal(canAccessPageForRole("staff", "support"), false, "private member feedback is not a Staff page");
 });
 
-test("Admin can open management pages but Member-only payment and booking pages remain scoped", () => {
-  for (const page of ["users", "manageClasses", "attendance", "adminBookings", "adminPayments", "memberships", "support"]) {
+test("Admin can open management pages and guest pass history but Member-only payment and booking pages remain scoped", () => {
+  for (const page of ["users", "manageClasses", "attendance", "adminBookings", "adminPayments", "memberships", "support", "guestPass"]) {
     assert.equal(canAccessPageForRole("admin", page), true, page);
   }
   for (const page of ["bookings", "payments", "reviews", "checkout"]) {

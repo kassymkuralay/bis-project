@@ -2,12 +2,12 @@
 <rect width="100%" height="100%" fill="#fafbf8"/>
 <text x="80" y="78" font-family="Arial,sans-serif" font-weight="700" font-size="59px" fill="#384e3e">Member services and notifications</text>
 <text x="80" y="125" font-family="Arial,sans-serif" font-size="38px" fill="#526052">A4 landscape · 300 dpi PNG export · fields are shown at 10 pt at print size · FK targets use physical PostgreSQL names</text>
-<path d="M 2882 850 L 1754 778" stroke="#9daf97" stroke-opacity="0.28" stroke-width="3" fill="none"/>
-<path d="M 2882 850 L 626 387" stroke="#9daf97" stroke-opacity="0.28" stroke-width="3" fill="none"/>
-<path d="M 2882 850 L 1754 387" stroke="#9daf97" stroke-opacity="0.28" stroke-width="3" fill="none"/>
+<path d="M 2882 1083 L 1754 778" stroke="#9daf97" stroke-opacity="0.28" stroke-width="3" fill="none"/>
+<path d="M 2882 1083 L 626 387" stroke="#9daf97" stroke-opacity="0.28" stroke-width="3" fill="none"/>
+<path d="M 2882 1083 L 1754 387" stroke="#9daf97" stroke-opacity="0.28" stroke-width="3" fill="none"/>
 <path d="M 1754 778 L 626 874" stroke="#9daf97" stroke-opacity="0.28" stroke-width="3" fill="none"/>
-<path d="M 1754 778 L 2882 411" stroke="#9daf97" stroke-opacity="0.28" stroke-width="3" fill="none"/>
-<path d="M 2882 850 L 2882 411" stroke="#9daf97" stroke-opacity="0.28" stroke-width="3" fill="none"/>
+<path d="M 1754 778 L 2882 515" stroke="#9daf97" stroke-opacity="0.28" stroke-width="3" fill="none"/>
+<path d="M 2882 1083 L 2882 515" stroke="#9daf97" stroke-opacity="0.28" stroke-width="3" fill="none"/>
 <rect x="80" y="180" width="1092" height="414" rx="14" fill="#ffffff" stroke="#8b9784" stroke-width="2"/>
 <path d="M 94 180 H 1158 Q 1172 180 1172 194 V 242 H 80 V 194 Q 80 180 94 180 Z" fill="#384e3e"/>
 <text x="96" y="223" font-family="Arial,sans-serif" font-weight="700" font-size="44px" fill="white">notifications</text>
@@ -28,7 +28,7 @@
 <text x="1223" y="472" font-family="Arial,sans-serif" font-size="42px" fill="#28312a">text message</text>
 <text x="1223" y="520" font-family="Arial,sans-serif" font-size="42px" fill="#28312a">varchar status</text>
 <text x="1223" y="568" font-family="Arial,sans-serif" font-size="42px" fill="#28312a">timestamptz created_at</text>
-<rect x="2336" y="180" width="1092" height="462" rx="14" fill="#ffffff" stroke="#8b9784" stroke-width="2"/>
+<rect x="2336" y="180" width="1092" height="670" rx="14" fill="#ffffff" stroke="#8b9784" stroke-width="2"/>
 <path d="M 2350 180 H 3414 Q 3428 180 3428 194 V 242 H 2336 V 194 Q 2336 180 2350 180 Z" fill="#384e3e"/>
 <text x="2352" y="223" font-family="Arial,sans-serif" font-weight="700" font-size="44px" fill="white">guest_passes</text>
 <text x="2351" y="280" font-family="Arial,sans-serif" font-size="42px" fill="#75531b">integer pass_id [PK]</text>
@@ -38,7 +38,11 @@
 <text x="2351" y="472" font-family="Arial,sans-serif" font-size="42px" fill="#28312a">timestamptz redeemed_at · nullable</text>
 <text x="2351" y="520" font-family="Arial,sans-serif" font-size="42px" fill="#2a5e7a">integer redeemed_by_user_id [FK] → users.user_id ·</text>
 <text x="2351" y="568" font-family="Arial,sans-serif" font-size="42px" fill="#28312a">nullable</text>
-<text x="2351" y="616" font-family="Arial,sans-serif" font-size="42px" fill="#28312a">timestamptz created_at</text>
+<text x="2351" y="616" font-family="Arial,sans-serif" font-size="42px" fill="#2a5e7a">integer redeemed_by_member_id [FK] ·</text>
+<text x="2351" y="664" font-family="Arial,sans-serif" font-size="42px" fill="#2a5e7a">members.member_id · nullable</text>
+<text x="2351" y="712" font-family="Arial,sans-serif" font-size="42px" fill="#2a5e7a">integer booking_id [FK, UK] ·</text>
+<text x="2351" y="760" font-family="Arial,sans-serif" font-size="42px" fill="#2a5e7a">bookings.booking_id · nullable</text>
+<text x="2351" y="808" font-family="Arial,sans-serif" font-size="42px" fill="#28312a">timestamptz created_at</text>
 <rect x="80" y="619" width="1092" height="510" rx="14" fill="#ffffff" stroke="#8b9784" stroke-width="2"/>
 <path d="M 94 619 H 1158 Q 1172 619 1172 633 V 681 H 80 V 633 Q 80 619 94 619 Z" fill="#384e3e"/>
 <text x="96" y="662" font-family="Arial,sans-serif" font-weight="700" font-size="44px" fill="white">payment_methods</text>
@@ -59,14 +63,14 @@
 <text x="1223" y="815" font-family="Arial,sans-serif" font-size="42px" fill="#28312a">varchar full_name</text>
 <text x="1223" y="863" font-family="Arial,sans-serif" font-size="42px" fill="#28312a">varchar email [UK]</text>
 <text x="1223" y="911" font-family="Arial,sans-serif" font-size="42px" fill="#28312a">timestamp created_at</text>
-<rect x="2336" y="667" width="1092" height="366" rx="14" fill="#ffffff" stroke="#8b9784" stroke-width="2"/>
-<path d="M 2350 667 H 3414 Q 3428 667 3428 681 V 729 H 2336 V 681 Q 2336 667 2350 667 Z" fill="#384e3e"/>
-<text x="2352" y="710" font-family="Arial,sans-serif" font-weight="700" font-size="44px" fill="white">users</text>
-<text x="2351" y="767" font-family="Arial,sans-serif" font-size="42px" fill="#75531b">integer user_id [PK]</text>
-<text x="2351" y="815" font-family="Arial,sans-serif" font-size="42px" fill="#28312a">varchar username [UK]</text>
-<text x="2351" y="863" font-family="Arial,sans-serif" font-size="42px" fill="#28312a">text password_hash</text>
-<text x="2351" y="911" font-family="Arial,sans-serif" font-size="42px" fill="#28312a">varchar role</text>
-<text x="2351" y="959" font-family="Arial,sans-serif" font-size="42px" fill="#2a5e7a">integer trainer_id [FK] → trainers.trainer_id ·</text>
-<text x="2351" y="1007" font-family="Arial,sans-serif" font-size="42px" fill="#28312a">nullable</text>
+<rect x="2336" y="900" width="1092" height="366" rx="14" fill="#ffffff" stroke="#8b9784" stroke-width="2"/>
+<path d="M 2350 900 H 3414 Q 3428 900 3428 914 V 962 H 2336 V 914 Q 2336 900 2350 900 Z" fill="#384e3e"/>
+<text x="2352" y="943" font-family="Arial,sans-serif" font-weight="700" font-size="44px" fill="white">users</text>
+<text x="2351" y="1000" font-family="Arial,sans-serif" font-size="42px" fill="#75531b">integer user_id [PK]</text>
+<text x="2351" y="1048" font-family="Arial,sans-serif" font-size="42px" fill="#28312a">varchar username [UK]</text>
+<text x="2351" y="1096" font-family="Arial,sans-serif" font-size="42px" fill="#28312a">text password_hash</text>
+<text x="2351" y="1144" font-family="Arial,sans-serif" font-size="42px" fill="#28312a">varchar role</text>
+<text x="2351" y="1192" font-family="Arial,sans-serif" font-size="42px" fill="#2a5e7a">integer trainer_id [FK] → trainers.trainer_id ·</text>
+<text x="2351" y="1240" font-family="Arial,sans-serif" font-size="42px" fill="#28312a">nullable</text>
 <text x="80" y="2438" font-family="Arial,sans-serif" font-size="38px" fill="#4c594c">PK primary key · FK foreign key · UK unique constraint. Fields show cross-domain references as table.column.</text>
 </svg>

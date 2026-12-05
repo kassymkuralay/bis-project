@@ -80,6 +80,27 @@ test("only stable public catalogs are cached; member and availability reads stay
   }
 });
 
+test("catalog search uses one public request for classes, trainers, and branches", async () => {
+  const previousFetch = globalThis.fetch;
+  let seenUrl = "";
+  let seenHeaders;
+  const expected = { classes: [], trainers: [], branches: [] };
+  globalThis.fetch = async (url, init) => {
+    seenUrl = String(url);
+    seenHeaders = new Headers(init?.headers);
+    return new Response(JSON.stringify(expected), { status: 200, headers: { "Content-Type": "application/json" } });
+  };
+  try {
+    const { api } = await loadClient();
+    assert.deepEqual(await api.search("Gym East"), expected);
+    assert.equal(new URL(seenUrl).pathname, "/api/search");
+    assert.equal(new URL(seenUrl).searchParams.get("q"), "Gym East");
+    assert.equal(seenHeaders.has("Authorization"), false);
+  } finally {
+    globalThis.fetch = previousFetch;
+  }
+});
+
 test("an in-flight catalog GET cannot repopulate stale cache after a mutation", async () => {
   const previousFetch = globalThis.fetch;
   let getCount = 0;
@@ -261,6 +282,39 @@ test("Trainer dashboard, code reveal and member check-in use their protected API
       { path: "/api/me/attendance", method: undefined, body: null },
       { path: "/api/me/bookings/9/check-in", method: "POST", body: { code: "012345" } },
     ]);
+  } finally {
+    globalThis.fetch = previousFetch;
+  }
+});
+
+test("guest-pass validation and booking send the code only in authenticated request bodies", async () => {
+  const previousFetch = globalThis.fetch;
+  const requests = [];
+  globalThis.fetch = async (url, init) => {
+    requests.push({
+      url: String(url),
+      method: init.method,
+      headers: new Headers(init.headers),
+      body: init.body ? JSON.parse(init.body) : null,
+    });
+    return new Response(JSON.stringify({
+      id: 51, status: "confirmed", created_at: null,
+      booking_type: "guest_pass", membership_name: null,
+      gym_class: { id: 7, title: "Yoga" },
+      valid: true, class_id: 7, original_price: "3000.00", final_price: "0.00", currency: "KZT",
+      expires_at: "2026-12-05T12:00:00Z",
+    }), { status: 200, headers: { "Content-Type": "application/json" } });
+  };
+  try {
+    const { api } = await loadClient();
+    await api.validateGuestPass("member-token", 7, "a-secure-one-time-code-value");
+    await api.book("member-token", 7, undefined, "a-secure-one-time-code-value");
+    assert.deepEqual(requests.map(({ url, method, body }) => ({ path: new URL(url).pathname, method, body })), [
+      { path: "/api/classes/7/guest-pass/validate", method: "POST", body: { code: "a-secure-one-time-code-value" } },
+      { path: "/api/classes/7/book", method: "POST", body: { guest_pass_code: "a-secure-one-time-code-value" } },
+    ]);
+    assert.ok(requests.every((request) => request.headers.get("Authorization") === "Bearer member-token"));
+    assert.ok(requests.every((request) => !request.url.includes("a-secure-one-time-code-value")));
   } finally {
     globalThis.fetch = previousFetch;
   }
