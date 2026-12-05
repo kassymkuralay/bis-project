@@ -1807,3 +1807,81 @@ button:active:not(:disabled) { transform: translateY(1px); }
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { scroll-behavior: auto !important; animation-duration: .01ms !important; animation-iteration-count: 1 !important; transition-duration: .01ms !important; }
 }
+
+/* Keep native form controls legible in Safari, including autofill and date/select UI. */
+.auth-form input:not([type="checkbox"]):not([type="radio"]),
+.auth-form select {
+  color: #f1f2eb;
+  -webkit-text-fill-color: #f1f2eb;
+  caret-color: #f1f2eb;
+  color-scheme: dark;
+}
+.auth-form input::placeholder { color: #c0c8b8; -webkit-text-fill-color: #c0c8b8; opacity: 1; }
+.auth-form input[type="date"]::-webkit-datetime-edit { color: #f1f2eb; }
+.auth-form input[type="date"]::-webkit-calendar-picker-indicator { opacity: .9; cursor: pointer; }
+.auth-form select { height: 34px; padding: 0 9px; border: 1px solid #3b4438; background-color: #242d24; }
+.auth-form select option { color: #f1f2eb; background: #242d24; }
+.auth-form input:-webkit-autofill,
+.auth-form input:-webkit-autofill:hover,
+.auth-form input:-webkit-autofill:focus,
+.auth-form input:-webkit-autofill:active {
+  -webkit-text-fill-color: #f1f2eb;
+  -webkit-box-shadow: 0 0 0 1000px #242d24 inset;
+  box-shadow: 0 0 0 1000px #242d24 inset;
+  caret-color: #f1f2eb;
+}
+.auth-form input:focus-visible, .auth-form select:focus-visible {
+  outline: 2px solid #c8d99b;
+  outline-offset: 2px;
+  border-color: #c8d99b;
+}
+.workspace-content input:not([type="checkbox"]):not([type="radio"]),
+.workspace-content select, .workspace-content textarea {
+  color: var(--ink);
+  caret-color: var(--ink);
+  color-scheme: light;
+}
+.workspace-content input::placeholder, .workspace-content textarea::placeholder { color: #68756a; opacity: 1; }
+.workspace-content input:-webkit-autofill,
+.workspace-content input:-webkit-autofill:hover,
+.workspace-content input:-webkit-autofill:focus,
+.workspace-content input:-webkit-autofill:active {
+  -webkit-text-fill-color: var(--ink);
+  -webkit-box-shadow: 0 0 0 1000px #fffefa inset;
+  box-shadow: 0 0 0 1000px #fffefa inset;
+  caret-color: var(--ink);
+}
+.workspace-content .auth-form input:not([type="checkbox"]):not([type="radio"]),
+.workspace-content .auth-form select {
+  color: #f1f2eb;
+  -webkit-text-fill-color: #f1f2eb;
+  caret-color: #f1f2eb;
+  color-scheme: dark;
+  border-color: #3b4438;
+  background-color: #242d24;
+}
+.workspace-content .auth-form input::placeholder { color: #c0c8b8; -webkit-text-fill-color: #c0c8b8; opacity: 1; }
+.workspace-content .auth-form input[type="date"]::-webkit-datetime-edit { color: #f1f2eb; }
+.workspace-content .auth-form input[type="date"]::-webkit-calendar-picker-indicator { opacity: .9; cursor: pointer; }
+.workspace-content .auth-form select option { color: #f1f2eb; background: #242d24; }
+.workspace-content .auth-form input:-webkit-autofill,
+.workspace-content .auth-form input:-webkit-autofill:hover,
+.workspace-content .auth-form input:-webkit-autofill:focus,
+.workspace-content .auth-form input:-webkit-autofill:active {
+  -webkit-text-fill-color: #f1f2eb;
+  -webkit-box-shadow: 0 0 0 1000px #242d24 inset;
+  box-shadow: 0 0 0 1000px #242d24 inset;
+  caret-color: #f1f2eb;
+}
+.workspace-content .auth-form input:focus, .workspace-content .auth-form select:focus {
+  border-color: #c8d99b;
+  box-shadow: 0 0 0 2px rgb(200 217 155 / 28%);
+}
+.workspace-content .auth-form input:focus-visible, .workspace-content .auth-form select:focus-visible {
+  outline: 2px solid #c8d99b;
+  outline-offset: 2px;
+}
+.workspace-content .membership-plan-all_branches select { color: #fffdf8; color-scheme: dark; }
+@media (max-width: 640px) {
+  .auth-form input:not([type="checkbox"]):not([type="radio"]), .auth-form select { min-height: 44px; height: 44px; font-size: 16px; }
+}
