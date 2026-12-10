@@ -3,7 +3,8 @@
 %% historical rows remain NULL when their original trainer cannot be proven.
 erDiagram
     users ||--o| members : has_profile
-    users |o--o| trainers : trainer_login_link
+    %% users.trainer_id is nullable+unique; the role constraint requires it for Trainer accounts.
+    trainers |o--o| users : trainer_login_link
     users ||--o{ notifications : receives
     users ||--o| user_security : security_state
     users ||--o{ feedback : submits

@@ -557,7 +557,10 @@ class AdminUserCreate(BaseModel):
     @field_validator("name")
     @classmethod
     def clean_admin_name(cls, value: str) -> str:
-        return " ".join(value.split())
+        value = " ".join(value.split())
+        if len(value) < 2:
+            raise ValueError("Enter a name with at least 2 characters.")
+        return value
 
     @field_validator("email")
     @classmethod
@@ -565,6 +568,13 @@ class AdminUserCreate(BaseModel):
         value = value.strip().lower()
         if not re.fullmatch(r"[^\s@]+@[^\s@]+\.[^\s@]+", value):
             raise ValueError("Enter a valid email address.")
+        return value
+
+    @field_validator("password")
+    @classmethod
+    def strong_admin_password(cls, value: str) -> str:
+        if not re.search(r"[A-Za-z]", value) or not re.search(r"\d", value):
+            raise ValueError("Use at least one letter and one number in your password.")
         return value
 
     @model_validator(mode="after")

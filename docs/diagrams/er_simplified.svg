@@ -1,0 +1,110 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1920px" height="1080px" viewBox="0 0 1920 1080">
+<defs>
+<style>text{font-family:Arial,Helvetica,sans-serif}.card{fill:#fff;stroke:#697c6b;stroke-width:2}.head{fill:#354d3c}.link{fill:none;stroke:#657568;stroke-width:2}.row{font-size:16px;fill:#29352d}.title{font-size:20px;font-weight:700;fill:#fff}.edgeLabel{font-size:14px;fill:#4b5a4d;font-weight:600}</style>
+<marker id="one" markerWidth="12" markerHeight="16" refX="10" refY="8" orient="auto"><path d="M10 1 V15" stroke="#657568" stroke-width="1.8"/></marker>
+<marker id="zeroone" markerWidth="15" markerHeight="16" refX="13" refY="8" orient="auto"><circle cx="4" cy="8" r="2.7" fill="#fff" stroke="#657568" stroke-width="1.6"/><path d="M13 1 V15" stroke="#657568" stroke-width="1.8"/></marker>
+<marker id="many" markerWidth="14" markerHeight="18" refX="12" refY="9" orient="auto"><path d="M12 2 L2 9 L12 9 M12 16 L2 9" fill="none" stroke="#657568" stroke-width="1.5"/></marker>
+</defs><rect width="100%" height="100%" fill="#fff"/>
+<text x="70" y="58" font-size="35" font-weight="700" fill="#263c2d">Form &amp; Field — Core ER Diagram</text>
+<text x="70" y="91" font-size="18" fill="#59675d">12 core entities · selected from 32 live PostgreSQL tables · primary keys, foreign keys and cardinality</text>
+<path class="link" d="M440 240 L520 240" marker-start="url(#one)" marker-end="url(#zeroone)"/>
+<path class="link" d="M440 175 L940 175 L940 130 L1140 130 L1140 150" marker-start="url(#zeroone)" marker-end="url(#zeroone)"/>
+<path class="link" d="M1140 330 L1140 400 L260 400 L260 460" marker-start="url(#zeroone)" marker-end="url(#many)"/>
+<path class="link" d="M1580 330 L1580 410 L700 410 L700 460" marker-start="url(#one)" marker-end="url(#many)"/>
+<path class="link" d="M440 560 L520 560" marker-start="url(#one)" marker-end="url(#zeroone)"/>
+<path class="link" d="M1140 330 L1140 460" marker-start="url(#one)" marker-end="url(#many)"/>
+<path class="link" d="M1580 330 L1580 435 L1140 435 L1140 460" marker-start="url(#one)" marker-end="url(#many)"/>
+<path class="link" d="M700 330 L700 400 L40 400 L40 815 L80 815" marker-start="url(#one)" marker-end="url(#many)"/>
+<path class="link" d="M260 650 L260 770" marker-start="url(#one)" marker-end="url(#many)"/>
+<path class="link" d="M440 870 L520 870" marker-start="url(#one)" marker-end="url(#zeroone)"/>
+<path class="link" d="M700 330 L920 385 L920 700 L1140 700 L1140 770" marker-start="url(#one)" marker-end="url(#many)"/>
+<path class="link" d="M1580 650 L1580 700 L1140 700 L1140 770" marker-start="url(#one)" marker-end="url(#many)"/>
+<path class="link" d="M1320 870 L1400 870" marker-start="url(#zeroone)" marker-end="url(#zeroone)"/>
+<path class="link" d="M700 330 L1860 380 L1860 700 L1580 700 L1580 770" marker-start="url(#one)" marker-end="url(#many)"/>
+<path class="link" d="M440 950 L440 970 L1580 970 L1580 965" marker-start="url(#zeroone)" marker-end="url(#many)"/>
+<rect class="card" x="80" y="150" width="360" height="170" rx="12"/>
+<path class="head" d="M92 150 H428 Q440 150 440 162 V196 H80 V162 Q80 150 92 150 Z"/>
+<text class="title" x="95" y="180">users</text>
+<text class="row" x="95" y="224">user_id  PK</text>
+<text class="row" x="95" y="254">username  UNIQUE</text>
+<text class="row" x="95" y="284">role</text>
+<text class="row" x="95" y="314">trainer_id  FK · nullable/unique</text>
+<rect class="card" x="520" y="150" width="360" height="170" rx="12"/>
+<path class="head" d="M532 150 H868 Q880 150 880 162 V196 H520 V162 Q520 150 532 150 Z"/>
+<text class="title" x="535" y="180">members</text>
+<text class="row" x="535" y="224">member_id  PK</text>
+<text class="row" x="535" y="254">user_id  FK · UNIQUE</text>
+<text class="row" x="535" y="284">full_name</text>
+<text class="row" x="535" y="314">email  UNIQUE</text>
+<rect class="card" x="960" y="150" width="360" height="170" rx="12"/>
+<path class="head" d="M972 150 H1308 Q1320 150 1320 162 V196 H960 V162 Q960 150 972 150 Z"/>
+<text class="title" x="975" y="180">trainers</text>
+<text class="row" x="975" y="224">trainer_id  PK</text>
+<text class="row" x="975" y="254">full_name</text>
+<text class="row" x="975" y="284">email  UNIQUE</text>
+<text class="row" x="975" y="314">specialization</text>
+<rect class="card" x="1400" y="150" width="360" height="170" rx="12"/>
+<path class="head" d="M1412 150 H1748 Q1760 150 1760 162 V196 H1400 V162 Q1400 150 1412 150 Z"/>
+<text class="title" x="1415" y="180">branches</text>
+<text class="row" x="1415" y="224">branch_id  PK</text>
+<text class="row" x="1415" y="254">branch_name  UNIQUE</text>
+<text class="row" x="1415" y="284">address · nullable</text>
+<text class="row" x="1415" y="314">city · nullable</text>
+<rect class="card" x="80" y="460" width="360" height="170" rx="12"/>
+<path class="head" d="M92 460 H428 Q440 460 440 472 V506 H80 V472 Q80 460 92 460 Z"/>
+<text class="title" x="95" y="490">classes</text>
+<text class="row" x="95" y="534">class_id  PK</text>
+<text class="row" x="95" y="564">class_name</text>
+<text class="row" x="95" y="594">trainer_id  FK · nullable</text>
+<text class="row" x="95" y="624">capacity · price</text>
+<rect class="card" x="520" y="460" width="360" height="170" rx="12"/>
+<path class="head" d="M532 460 H868 Q880 460 880 472 V506 H520 V472 Q520 460 532 460 Z"/>
+<text class="title" x="535" y="490">class_details</text>
+<text class="row" x="535" y="534">class_id  PK/FK</text>
+<text class="row" x="535" y="564">branch_id  FK</text>
+<text class="row" x="535" y="594">class_type · nullable</text>
+<text class="row" x="535" y="624">description · nullable</text>
+<rect class="card" x="960" y="460" width="360" height="170" rx="12"/>
+<path class="head" d="M972 460 H1308 Q1320 460 1320 472 V506 H960 V472 Q960 460 972 460 Z"/>
+<text class="title" x="975" y="490">trainer_branches</text>
+<text class="row" x="975" y="534">trainer_id  PK/FK</text>
+<text class="row" x="975" y="564">branch_id  PK/FK</text>
+<text class="row" x="975" y="594">assigned_at</text>
+<text class="row" x="975" y="624">composite primary key</text>
+<rect class="card" x="1400" y="460" width="360" height="170" rx="12"/>
+<path class="head" d="M1412 460 H1748 Q1760 460 1760 472 V506 H1400 V472 Q1400 460 1412 460 Z"/>
+<text class="title" x="1415" y="490">membership_plans</text>
+<text class="row" x="1415" y="534">plan_id  PK</text>
+<text class="row" x="1415" y="564">plan_name  UNIQUE</text>
+<text class="row" x="1415" y="594">access_scope</text>
+<text class="row" x="1415" y="624">price</text>
+<rect class="card" x="80" y="770" width="360" height="170" rx="12"/>
+<path class="head" d="M92 770 H428 Q440 770 440 782 V816 H80 V782 Q80 770 92 770 Z"/>
+<text class="title" x="95" y="800">bookings</text>
+<text class="row" x="95" y="844">booking_id  PK</text>
+<text class="row" x="95" y="874">member_id  FK</text>
+<text class="row" x="95" y="904">class_id  FK</text>
+<text class="row" x="95" y="934">booking_status</text>
+<rect class="card" x="520" y="770" width="360" height="170" rx="12"/>
+<path class="head" d="M532 770 H868 Q880 770 880 782 V816 H520 V782 Q520 770 532 770 Z"/>
+<text class="title" x="535" y="800">class_attendance</text>
+<text class="row" x="535" y="844">booking_id  PK/FK</text>
+<text class="row" x="535" y="874">trainer_id  FK · nullable snapshot</text>
+<text class="row" x="535" y="904">status</text>
+<text class="row" x="535" y="934">checked_in_at · nullable</text>
+<rect class="card" x="960" y="770" width="360" height="170" rx="12"/>
+<path class="head" d="M972 770 H1308 Q1320 770 1320 782 V816 H960 V782 Q960 770 972 770 Z"/>
+<text class="title" x="975" y="800">memberships</text>
+<text class="row" x="975" y="844">membership_id  PK</text>
+<text class="row" x="975" y="874">member_id  FK</text>
+<text class="row" x="975" y="904">plan_id  FK</text>
+<text class="row" x="975" y="934">branch_id / payment_id  FK · nullable</text>
+<rect class="card" x="1400" y="770" width="360" height="170" rx="12"/>
+<path class="head" d="M1412 770 H1748 Q1760 770 1760 782 V816 H1400 V782 Q1400 770 1412 770 Z"/>
+<text class="title" x="1415" y="800">payments</text>
+<text class="row" x="1415" y="844">payment_id  PK</text>
+<text class="row" x="1415" y="874">member_id  FK</text>
+<text class="row" x="1415" y="904">booking_id  FK · nullable</text>
+<text class="row" x="1415" y="934">payment_status</text>
+<text x="70" y="1010" font-size="16" fill="#445348">Crow’s foot = many · single bar = one · circle + bar = optional one · PK primary key · FK foreign key · UNIQUE unique constraint.</text>
+<text x="70" y="1040" font-size="14" fill="#69746b">Trainers and branches are M:N through trainer_branches. The complete ERD contains all 32 public tables and all foreign keys.</text></svg>

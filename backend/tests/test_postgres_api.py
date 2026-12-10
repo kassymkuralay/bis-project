@@ -974,6 +974,174 @@ class PostgresSchemaApiTests(unittest.TestCase):
         member_token = signed_in["access_token"]
         self.assertEqual(asgi_request(self.app, "GET", "/api/me/bookings", token=member_token)[0], 403)
 
+    def test_admin_created_member_trainer_staff_and_admin_accounts_complete_auth_lifecycle(self):
+        accounts = [
+            {
+                "name": "Created Member",
+                "email": "created.member@example.test",
+                "password": "MemberPass123",
+                "role": "member",
+            },
+            {
+                "name": "Created Trainer",
+                "email": "created.trainer@example.test",
+                "password": "TrainerPass123",
+                "role": "trainer",
+            },
+            {
+                "name": "Created Staff",
+                "email": "created.staff@example.test",
+                "password": "StaffPass123",
+                "role": "staff",
+            },
+            {
+                "name": "Created Admin",
+                "email": "created.admin@example.test",
+                "password": "AdminPass123",
+                "role": "admin",
+            },
+        ]
+        with self.sessions() as db:
+            trainer_record = PgTrainer(
+                full_name="Created Trainer",
+                email="created.trainer@example.test",
+                specialization="Yoga",
+                experience=4,
+            )
+            db.add(trainer_record)
+            db.flush()
+            trainer_id = trainer_record.id
+            assigned_class = PgClass(
+                title="Created Trainer Class",
+                starts_at=datetime.now(timezone.utc) + timedelta(days=7),
+                ends_at=datetime.now(timezone.utc) + timedelta(days=7, minutes=45),
+                capacity=8,
+                price=Decimal("0.00"),
+                trainer_id=trainer_id,
+            )
+            db.add(assigned_class)
+            db.flush()
+            db.add(PgClassDetails(
+                class_id=assigned_class.id,
+                branch_id=self.branch.id,
+                class_type="Yoga",
+            ))
+            db.add(PgTrainerBranch(trainer_id=trainer_id, branch_id=self.branch.id))
+            db.commit()
+            assigned_class_id = assigned_class.id
+        next(account for account in accounts if account["role"] == "trainer")["trainer_id"] = trainer_id
+
+        for account in accounts:
+            with self.subTest(role=account["role"]):
+                status_code, created = self.call("POST", "/api/admin/users", "admin", account)
+                self.assertEqual(status_code, 201)
+                self.assertEqual(created["role"], account["role"])
+                self.assertNotIn("password_hash", created)
+                if account["role"] == "trainer":
+                    self.assertEqual(created["trainer_id"], trainer_id)
+
+                with self.sessions() as db:
+                    persisted = db.get(PgUser, created["id"])
+                    self.assertIsNotNone(persisted)
+                    self.assertNotEqual(persisted.password_hash, account["password"])
+                    self.assertTrue(verify_password(account["password"], persisted.password_hash))
+                    if account["role"] == "member":
+                        profile = db.scalar(select(PgMember).where(PgMember.user_id == persisted.id))
+                        self.assertIsNotNone(profile)
+                        self.assertEqual(profile.full_name, account["name"])
+                        self.assertEqual(profile.email, account["email"])
+                    elif account["role"] == "trainer":
+                        self.assertEqual(persisted.trainer_id, trainer_id)
+                        self.assertEqual(persisted.trainer_record.email, account["email"])
+                    elif account["role"] == "staff":
+                        self.assertEqual(persisted.role, "staff")
+                        self.assertIsNone(persisted.trainer_id)
+                        self.assertEqual(persisted.member_profiles, [])
+                    else:
+                        self.assertEqual(persisted.role, "admin")
+
+                self.assertEqual(
+                    self.call("POST", "/api/auth/login", body={
+                        "email": account["email"], "password": "WrongPass123",
+                    })[0],
+                    401,
+                )
+                identifier = (
+                    account["email"] if account["role"] in {"member", "trainer"}
+                    else created["username"]
+                )
+                login_status, signed_in = self.call(
+                    "POST", "/api/auth/login", body={
+                        "email": identifier, "password": account["password"],
+                    },
+                )
+                self.assertEqual(login_status, 200)
+                self.assertEqual(signed_in["user"]["role"], account["role"])
+                token = signed_in["access_token"]
+
+                if account["role"] in {"staff", "admin"}:
+                    # Admin-created Staff/Admin identity emails are used only
+                    # to derive the generated username; the existing users
+                    # table has no email column for these account types.
+                    self.assertEqual(
+                        self.call("POST", "/api/auth/login", body={
+                            "email": account["email"], "password": account["password"],
+                        })[0],
+                        401,
+                    )
+                self.assertEqual(asgi_request(self.app, "POST", "/api/auth/logout", token=token)[0], 204)
+                relogin_status, relogged = self.call(
+                    "POST", "/api/auth/login", body={
+                        "email": identifier, "password": account["password"],
+                    },
+                )
+                self.assertEqual(relogin_status, 200)
+                token = relogged["access_token"]
+
+                # A second authenticated request simulates a fresh page load
+                # after signing in; the account and role must still resolve.
+                me_status, me = asgi_request(self.app, "GET", "/api/auth/me", token=token)
+                self.assertEqual(me_status, 200)
+                self.assertEqual(me["role"], account["role"])
+                if account["role"] == "member":
+                    self.assertEqual(me["email"], account["email"])
+                    self.assertEqual(asgi_request(self.app, "GET", "/api/me/bookings", token=token)[0], 200)
+                    self.assertEqual(asgi_request(self.app, "GET", "/api/admin/users", token=token)[0], 403)
+                elif account["role"] == "trainer":
+                    self.assertEqual(me["trainer_id"], trainer_id)
+                    dashboard_status, dashboard = asgi_request(
+                        self.app, "GET", "/api/trainer/dashboard", token=token
+                    )
+                    self.assertEqual(dashboard_status, 200)
+                    trainer_classes = dashboard["upcoming_classes"] + dashboard["past_classes"]
+                    self.assertIn(assigned_class_id, {item["class_id"] for item in trainer_classes})
+                    self.assertEqual(asgi_request(self.app, "GET", "/api/admin/users", token=token)[0], 403)
+                elif account["role"] == "staff":
+                    self.assertEqual(asgi_request(self.app, "GET", "/api/manage/branches", token=token)[0], 200)
+                    self.assertEqual(asgi_request(self.app, "GET", "/api/admin/users", token=token)[0], 403)
+                    self.assertEqual(asgi_request(self.app, "GET", "/api/admin/overview", token=token)[0], 403)
+                else:
+                    self.assertEqual(asgi_request(self.app, "GET", "/api/admin/users", token=token)[0], 200)
+                    self.assertEqual(asgi_request(self.app, "GET", "/api/admin/overview", token=token)[0], 200)
+
+    def test_admin_account_creation_rejects_passwords_without_letters_and_digits(self):
+        payload = {
+            "name": "Weak Password User",
+            "email": "weak.password@example.test",
+            "password": "onlylettersAA",
+            "role": "admin",
+        }
+        self.assertEqual(self.call("POST", "/api/admin/users", "admin", payload)[0], 422)
+        payload["email"] = "weak.password2@example.test"
+        payload["password"] = "123456789012"
+        self.assertEqual(self.call("POST", "/api/admin/users", "admin", payload)[0], 422)
+        payload["name"] = "   "
+        payload["email"] = "weak.password3@example.test"
+        payload["password"] = "StrongPass123"
+        self.assertEqual(self.call("POST", "/api/admin/users", "admin", payload)[0], 422)
+        with self.sessions() as db:
+            self.assertIsNone(db.scalar(select(PgUser).where(PgUser.username.like("weak.password%"))))
+
     def test_trainer_dashboard_is_scoped_and_shows_participant_attendance(self):
         with self.sessions() as db:
             active_booking = PgBooking(member_id=self.member.id, gym_class_id=self.gym_class.id, status="confirmed")

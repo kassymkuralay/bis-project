@@ -1,0 +1,94 @@
+%% Presentation summary of 14 core entities from the live public schema.
+%% Full columns and all 54 FK relationships are in er.mmd.
+erDiagram
+    users ||--o| members : member_profile
+    trainers |o--o| users : trainer_login_link
+    trainers |o--o{ classes : teaches
+    trainers ||--o{ trainer_branches : assignment
+    branches ||--o{ trainer_branches : assignment
+    branches ||--o{ class_details : hosts
+    classes ||--o| class_details : details
+    members ||--o{ bookings : makes
+    classes ||--o{ bookings : scheduled_for
+    bookings ||--o| class_attendance : attendance
+    trainers |o--o{ class_attendance : trainer_snapshot
+    members ||--o{ memberships : owns
+    membership_plans ||--o{ memberships : plan
+    branches |o--o{ memberships : single_branch_access
+    payments |o--o| memberships : purchase_payment
+    members ||--o{ payments : pays
+    bookings o|--o{ payments : charged_for
+
+    users {
+        integer user_id PK
+        varchar username UK
+        varchar role
+        integer trainer_id FK "nullable and unique"
+    }
+    members {
+        integer member_id PK
+        integer user_id FK UK
+        varchar full_name
+        varchar email UK
+    }
+    trainers {
+        integer trainer_id PK
+        varchar full_name
+        varchar email UK
+        varchar specialization
+    }
+    branches {
+        integer branch_id PK
+        varchar branch_name UK
+        varchar address
+        varchar city
+    }
+    trainer_branches {
+        integer trainer_id PK, FK
+        integer branch_id PK, FK
+        timestamptz assigned_at
+    }
+    classes {
+        integer class_id PK
+        varchar class_name
+        integer trainer_id FK "nullable"
+        integer capacity
+        numeric price
+    }
+    class_details {
+        integer class_id PK, FK
+        integer branch_id FK
+        varchar class_type "nullable"
+    }
+    bookings {
+        integer booking_id PK
+        integer member_id FK
+        integer class_id FK
+        varchar booking_status
+    }
+    class_attendance {
+        integer booking_id PK, FK
+        integer trainer_id FK "nullable snapshot"
+        varchar status
+        timestamptz checked_in_at "nullable"
+    }
+    memberships {
+        integer membership_id PK
+        integer member_id FK
+        integer plan_id FK
+        integer branch_id FK "nullable"
+        integer payment_id FK UK "nullable"
+    }
+    membership_plans {
+        integer plan_id PK
+        varchar plan_name UK
+        varchar access_scope
+        numeric price
+    }
+    payments {
+        integer payment_id PK
+        integer member_id FK
+        integer booking_id FK "nullable"
+        numeric amount
+        varchar payment_status
+    }

@@ -1,95 +1,66 @@
-// Use-case diagram: Form & Field Gym Booking System.
-// Role permissions follow backend/app/postgres_api.py.
-// Render with: dot -Tpng use_case.dot -o use_case.png
+// Form & Field UML use-case diagram.
+// Guest is an unauthenticated actor; Member, Trainer, Staff and Admin are
+// authenticated roles. Role permissions are implemented in postgres_api.py.
+// Render with Graphviz when available: dot -Tsvg use_case.dot -o use_case.svg
 digraph usecase {
-  rankdir=LR;
-  graph [fontname="Helvetica", fontsize=16, labelloc=t,
-         label="Form & Field — Gym Booking System", nodesep=0.35, ranksep=1.15,
+  graph [rankdir=LR, fontname="Helvetica", fontsize=16, labelloc=t,
+         label="Form & Field — Gym Booking System", nodesep=0.28, ranksep=0.85,
          bgcolor="white", pad=0.25, compound=true];
-  node [fontname="Helvetica", fontsize=11, margin="0.14,0.08"];
-  edge [fontname="Helvetica", fontsize=9, arrowhead=none, color="#65706a", penwidth=1.1];
+  node [fontname="Helvetica", fontsize=10, margin="0.12,0.07"];
+  edge [fontname="Helvetica", fontsize=8, arrowhead=none, color="#65706a", penwidth=1.0];
 
-  guest [label="Guest", shape=box, style="rounded,filled", fillcolor="#eef3e7"];
-  member [label="Member", shape=box, style="rounded,filled", fillcolor="#e4efce"];
-  trainer [label="Trainer", shape=box, style="rounded,filled", fillcolor="#e4efce"];
-  staff [label="Staff", shape=box, style="rounded,filled", fillcolor="#e4efce"];
-  admin [label="Admin", shape=box, style="rounded,filled", fillcolor="#d7e7b8"];
-  gemini [label="Gemini AI (external service)", shape=box, style="rounded,dashed", fillcolor="#f7f7f4"];
+  guest [label="Guest\n(unauthenticated)", shape=plaintext];
+  member [label="Member", shape=plaintext];
+  trainer [label="Trainer", shape=plaintext];
+  staff [label="Staff", shape=plaintext];
+  admin [label="Admin", shape=plaintext];
+  gemini [label="Gemini API\n(external)", shape=box, style="rounded,dashed"];
 
   subgraph cluster_system {
-    label="Application use cases"; style="rounded"; color="#89927f"; penwidth=1.2;
+    label="Form & Field application"; style="rounded"; color="#89927f"; penwidth=1.2;
     node [shape=ellipse, style="filled", fillcolor="#f6f7f3", color="#9da595"];
-
-    register [label="Register as a member"];
-    login [label="Log in"];
-    browse [label="Browse and search\nclasses and branches"];
-    class_detail [label="View class details\nand reviews"];
-    book [label="Book or cancel\na class"];
-    checkout [label="Pay for class or\nmembership (simulated)"];
-    own_history [label="View own bookings,\npayments and membership"];
-    profile [label="Manage own profile\nand account"];
+    register [label="Register as a Member"];
+    login [label="Sign in"];
+    browse [label="Browse / search classes, trainers and branches"];
+    details [label="View class details, plans and reviews"];
+    booking [label="Book or cancel a class"];
+    checkout [label="Pay for a class or membership\n(simulated)"];
+    own_history [label="View own bookings, payments and membership history"];
+    profile [label="Edit own profile and security settings"];
+    guest_pass [label="Issue or redeem a Guest Pass"];
+    checkin [label="Check in with a class code"];
+    review [label="Review an attended class"];
     notifications [label="View notifications"];
-    support [label="Use support chat\nand recommendations"];
-    checkin [label="Check in with\nclass code"];
-    review [label="Review an attended\nclass"];
-
-    trainer_schedule [label="View own schedule,\nparticipants and attendance"];
-    trainer_code [label="Generate/view check-in\ncode for own class"];
-    mark_attendance [label="Record attendance\nfor own class"];
-
-    manage_classes [label="Create and edit\nclasses"];
-    manage_trainers [label="Manage trainers and\nbranch assignments"];
-    manage_branches [label="Manage branches"];
-    manage_plans [label="Manage membership plans"];
-    view_attendance [label="View attendance\n(read-only for Staff)"];
-
+    support [label="Use AI support and recommendations"];
+    trainer_schedule [label="View assigned schedule, participants and attendance"];
+    trainer_code [label="Generate a code for an assigned class"];
+    manage_classes [label="Create, edit and delete classes"];
+    manage_people [label="Manage trainers and branch assignments"];
+    manage_catalog [label="Manage branches and membership plans"];
+    view_attendance [label="View attendance\n(Staff is read-only)"];
     admin_users [label="Manage users and roles"];
-    admin_overview [label="View admin overview,\nanalytics and payments"];
-    admin_attendance [label="Manage attendance and\ncheck-in codes"];
-    admin_feedback [label="Review feedback"];
+    admin_overview [label="View payments and admin analytics"];
+    admin_attendance [label="Correct attendance"];
+    admin_feedback [label="Review feedback and Guest Pass history"];
   }
 
-  guest -> register;
-  guest -> login;
-  guest -> browse;
-  guest -> class_detail;
+  // Actor generalization: Members inherit public Guest actions; Admin inherits
+  // Staff management access. Booking is a signed-in Member precondition, not
+  // an included login use case.
+  member -> guest [arrowhead=empty, style=dashed, label="generalization"];
+  admin -> staff [arrowhead=empty, style=dashed, label="generalization"];
 
-  member -> login;
-  member -> browse;
-  member -> class_detail;
-  member -> book;
-  member -> checkout;
-  member -> own_history;
-  member -> profile;
-  member -> notifications;
-  member -> support;
-  member -> checkin;
-  member -> review;
-
-  trainer -> login;
-  trainer -> trainer_schedule;
-  trainer -> trainer_code;
-  trainer -> mark_attendance;
-
-  staff -> login;
-  staff -> manage_classes;
-  staff -> manage_trainers;
-  staff -> manage_branches;
-  staff -> manage_plans;
-  staff -> view_attendance;
-
-  admin -> login;
-  admin -> manage_classes;
-  admin -> manage_trainers;
-  admin -> manage_branches;
-  admin -> manage_plans;
-  admin -> admin_users;
-  admin -> admin_overview;
-  admin -> admin_attendance;
+  guest -> register; guest -> login; guest -> browse; guest -> details;
+  member -> login; member -> browse; member -> details; member -> booking;
+  member -> checkout; member -> own_history; member -> profile;
+  member -> guest_pass; member -> checkin; member -> review;
+  member -> notifications; member -> support;
+  trainer -> login; trainer -> trainer_schedule; trainer -> trainer_code;
+  staff -> login; staff -> trainer_schedule; staff -> manage_classes;
+  staff -> manage_people; staff -> manage_catalog; staff -> view_attendance;
+  admin -> login; admin -> trainer_schedule; admin -> manage_classes;
+  admin -> manage_people; admin -> manage_catalog; admin -> view_attendance;
+  admin -> admin_users; admin -> admin_overview; admin -> admin_attendance;
   admin -> admin_feedback;
-  admin -> view_attendance;
-
-  support -> gemini [style=dashed, arrowhead=vee, label="bounded AI request"];
-
-  {rank=same; guest; member; trainer; staff; admin}
+  support -> gemini [style=dashed, arrowhead=vee, label="bounded request"];
 }

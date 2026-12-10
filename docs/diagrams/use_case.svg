@@ -1,0 +1,113 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="2400px" height="1800px" viewBox="0 0 2400 1800">
+<defs>
+<style>text{font-family:Arial,Helvetica,sans-serif}.case{fill:#f6f8f3;stroke:#718272;stroke-width:2}.boundary{fill:#fff;stroke:#627566;stroke-width:3}.actor{stroke:#324438;stroke-width:4;fill:none;stroke-linecap:round}.assoc{stroke:#879486;stroke-width:2;fill:none}.dash{stroke-dasharray:8 6}.note{fill:#fffdf5;stroke:#a9a38a;stroke-width:1.5}</style>
+<marker id="generalize" markerWidth="14" markerHeight="14" refX="7" refY="7" orient="auto"><path d="M1 7 L12 1 L12 13 Z" fill="#fff" stroke="#405347" stroke-width="1.5"/></marker>
+</defs><rect width="100%" height="100%" fill="#fff"/>
+<text x="70" y="60" font-size="38" font-weight="700" fill="#263c2d">Form &amp; Field — UML Use Case Diagram</text>
+<text x="70" y="99" font-size="20" fill="#59675d">5 actors · 4 authenticated roles + Guest · 23 use cases</text>
+<rect class="boundary" x="320" y="125" width="1760" height="1570" rx="22"/>
+<text x="1200" y="164" text-anchor="middle" font-size="24" font-weight="700" fill="#314638">Form &amp; Field application — FastAPI enforces role permissions</text>
+<rect x="365" y="202" width="505" height="455" rx="16" fill="#f9faf7" stroke="#d4dbd1" stroke-width="1.5"/><text x="390" y="230" font-size="17" font-weight="700" fill="#576758">GUEST / PUBLIC</text>
+<rect x="365" y="670" width="505" height="1020" rx="16" fill="#fbfcf9" stroke="#d4dbd1" stroke-width="1.5"/><text x="390" y="698" font-size="17" font-weight="700" fill="#576758">MEMBER</text>
+<rect x="960" y="202" width="505" height="470" rx="16" fill="#f9faf7" stroke="#d4dbd1" stroke-width="1.5"/><text x="985" y="230" font-size="17" font-weight="700" fill="#576758">TRAINER</text>
+<rect x="1555" y="202" width="505" height="660" rx="16" fill="#f9faf7" stroke="#d4dbd1" stroke-width="1.5"/><text x="1580" y="230" font-size="17" font-weight="700" fill="#576758">STAFF (also Admin)</text>
+<rect x="1555" y="880" width="505" height="810" rx="16" fill="#fbfcf9" stroke="#d4dbd1" stroke-width="1.5"/><text x="1580" y="908" font-size="17" font-weight="700" fill="#576758">ADMIN-ONLY</text>
+<g class="actor"><circle cx="155" cy="380" r="17"/><path d="M155 397 V443 M130 413 H180 M155 443 L133 478 M155 443 L177 478"/></g>
+<text x="155" y="508" text-anchor="middle" font-size="19" font-weight="700" fill="#263c2d">Guest</text>
+<g class="actor"><circle cx="155" cy="1120" r="17"/><path d="M155 1137 V1183 M130 1153 H180 M155 1183 L133 1218 M155 1183 L177 1218"/></g>
+<text x="155" y="1248" text-anchor="middle" font-size="19" font-weight="700" fill="#263c2d">Member</text>
+<g class="actor"><circle cx="2240" cy="420" r="17"/><path d="M2240 437 V483 M2215 453 H2265 M2240 483 L2218 518 M2240 483 L2262 518"/></g>
+<text x="2240" y="548" text-anchor="middle" font-size="19" font-weight="700" fill="#263c2d">Trainer</text>
+<g class="actor"><circle cx="2240" cy="720" r="17"/><path d="M2240 737 V783 M2215 753 H2265 M2240 783 L2218 818 M2240 783 L2262 818"/></g>
+<text x="2240" y="848" text-anchor="middle" font-size="19" font-weight="700" fill="#263c2d">Staff</text>
+<g class="actor"><circle cx="2240" cy="1250" r="17"/><path d="M2240 1267 V1313 M2215 1283 H2265 M2240 1313 L2218 1348 M2240 1313 L2262 1348"/></g>
+<text x="2240" y="1378" text-anchor="middle" font-size="19" font-weight="700" fill="#263c2d">Admin</text>
+<path class="assoc" d="M182 420 H285 V260 M285 260 V596"/>
+<path class="assoc" d="M285 260 H365"/>
+<path class="assoc" d="M285 372 H365"/>
+<path class="assoc" d="M285 484 H365"/>
+<path class="assoc" d="M285 596 H365"/>
+<path class="assoc" d="M182 1160 H300 V708 M300 708 V1604"/>
+<path class="assoc" d="M300 708 H365"/>
+<path class="assoc" d="M300 820 H365"/>
+<path class="assoc" d="M300 932 H365"/>
+<path class="assoc" d="M300 1044 H365"/>
+<path class="assoc" d="M300 1156 H365"/>
+<path class="assoc" d="M300 1268 H365"/>
+<path class="assoc" d="M300 1380 H365"/>
+<path class="assoc" d="M300 1492 H365"/>
+<path class="assoc" d="M300 1604 H365"/>
+<path class="assoc" d="M2213 500 H1500 V460 M1500 460 V650"/>
+<path class="assoc" d="M1500 460 H1465"/>
+<path class="assoc" d="M1500 650 H1465"/>
+<path class="assoc" d="M2213 760 H2110 V280 M2110 280 V790"/>
+<path class="assoc" d="M2110 280 H2060"/>
+<path class="assoc" d="M2110 450 H2060"/>
+<path class="assoc" d="M2110 620 H2060"/>
+<path class="assoc" d="M2110 790 H2060"/>
+<path class="assoc" d="M2213 1290 H2140 V1030 M2140 1030 V1540"/>
+<path class="assoc" d="M2140 1030 H2060"/>
+<path class="assoc" d="M2140 1200 H2060"/>
+<path class="assoc" d="M2140 1370 H2060"/>
+<path class="assoc" d="M2140 1540 H2060"/>
+<path d="M115 1160 V420" stroke="#405347" stroke-width="2.2" stroke-dasharray="8 6" fill="none" marker-end="url(#generalize)"/>
+<text x="88" y="820" transform="rotate(-90 88 820)" text-anchor="middle" font-size="15" fill="#405347">Member inherits Guest actions</text>
+<path d="M2300 1290 V760" stroke="#405347" stroke-width="2.2" stroke-dasharray="8 6" fill="none" marker-end="url(#generalize)"/>
+<text x="2324" y="1025" transform="rotate(-90 2324 970)" text-anchor="middle" font-size="15" fill="#405347">Admin inherits Staff actions</text>
+<ellipse class="case" cx="620" cy="260" rx="235" ry="36"/>
+<text x="620" y="266" text-anchor="middle" font-size="17" fill="#26352b">Browse and search public classes, trainers &amp; branches</text>
+<ellipse class="case" cx="620" cy="372" rx="235" ry="36"/>
+<text x="620" y="378" text-anchor="middle" font-size="17" fill="#26352b">View class details and reviews</text>
+<ellipse class="case" cx="620" cy="484" rx="235" ry="36"/>
+<text x="620" y="490" text-anchor="middle" font-size="17" fill="#26352b">Register as a Member</text>
+<ellipse class="case" cx="620" cy="596" rx="235" ry="36"/>
+<text x="620" y="602" text-anchor="middle" font-size="17" fill="#26352b">Sign in</text>
+<ellipse class="case" cx="620" cy="708" rx="235" ry="36"/>
+<text x="620" y="714" text-anchor="middle" font-size="17" fill="#26352b">Book or cancel a class</text>
+<ellipse class="case" cx="620" cy="820" rx="235" ry="36"/>
+<text x="620" y="826" text-anchor="middle" font-size="17" fill="#26352b">Pay for class or membership (simulated)</text>
+<ellipse class="case" cx="620" cy="932" rx="235" ry="36"/>
+<text x="620" y="938" text-anchor="middle" font-size="17" fill="#26352b">View own bookings, payments &amp; memberships</text>
+<ellipse class="case" cx="620" cy="1044" rx="235" ry="36"/>
+<text x="620" y="1050" text-anchor="middle" font-size="17" fill="#26352b">Edit own profile and security settings</text>
+<ellipse class="case" cx="620" cy="1156" rx="235" ry="36"/>
+<text x="620" y="1162" text-anchor="middle" font-size="17" fill="#26352b">Issue or redeem a Guest Pass</text>
+<ellipse class="case" cx="620" cy="1268" rx="235" ry="36"/>
+<text x="620" y="1274" text-anchor="middle" font-size="17" fill="#26352b">Check in with a class code</text>
+<ellipse class="case" cx="620" cy="1380" rx="235" ry="36"/>
+<text x="620" y="1386" text-anchor="middle" font-size="17" fill="#26352b">Review an attended class</text>
+<ellipse class="case" cx="620" cy="1492" rx="235" ry="36"/>
+<text x="620" y="1498" text-anchor="middle" font-size="17" fill="#26352b">View notifications</text>
+<ellipse class="case" cx="620" cy="1604" rx="235" ry="36"/>
+<text x="620" y="1610" text-anchor="middle" font-size="17" fill="#26352b">Use AI support and recommendations</text>
+<ellipse class="case" cx="1212" cy="540" rx="235" ry="36"/>
+<text x="1212" y="546" text-anchor="middle" font-size="17" fill="#26352b">View assigned schedule, participants &amp; attendance</text>
+<ellipse class="case" cx="1212" cy="760" rx="235" ry="36"/>
+<text x="1212" y="766" text-anchor="middle" font-size="17" fill="#26352b">Generate a check-in code for an assigned class</text>
+<ellipse class="case" cx="1807" cy="280" rx="235" ry="36"/>
+<text x="1807" y="286" text-anchor="middle" font-size="17" fill="#26352b">Create, edit and delete classes</text>
+<ellipse class="case" cx="1807" cy="450" rx="235" ry="36"/>
+<text x="1807" y="456" text-anchor="middle" font-size="17" fill="#26352b">Manage trainers and branch assignments</text>
+<ellipse class="case" cx="1807" cy="620" rx="235" ry="36"/>
+<text x="1807" y="626" text-anchor="middle" font-size="17" fill="#26352b">Manage branches and membership plans</text>
+<ellipse class="case" cx="1807" cy="790" rx="235" ry="36"/>
+<text x="1807" y="796" text-anchor="middle" font-size="17" fill="#26352b">View attendance (read-only)</text>
+<ellipse class="case" cx="1807" cy="1030" rx="235" ry="36"/>
+<text x="1807" y="1036" text-anchor="middle" font-size="17" fill="#26352b">Manage users and roles</text>
+<ellipse class="case" cx="1807" cy="1200" rx="235" ry="36"/>
+<text x="1807" y="1206" text-anchor="middle" font-size="17" fill="#26352b">View Admin payments and analytics</text>
+<ellipse class="case" cx="1807" cy="1370" rx="235" ry="36"/>
+<text x="1807" y="1376" text-anchor="middle" font-size="17" fill="#26352b">Correct attendance</text>
+<ellipse class="case" cx="1807" cy="1540" rx="235" ry="36"/>
+<text x="1807" y="1546" text-anchor="middle" font-size="17" fill="#26352b">Review feedback and Guest Pass history</text>
+<rect class="note" x="960" y="920" width="505" height="310" rx="15"/>
+<text x="1212" y="962" text-anchor="middle" font-size="18" font-weight="700" fill="#564f36">Business-rule notes</text>
+<text x="1000" y="1008" font-size="16" fill="#564f36">• Booking requires a signed-in Member.</text>
+<text x="1000" y="1043" font-size="16" fill="#564f36">• Payments are simulated; no real charge.</text>
+<text x="1000" y="1078" font-size="16" fill="#564f36">• Staff attendance access is read-only.</text>
+<text x="1000" y="1113" font-size="16" fill="#564f36">• Trainers generate codes for assigned classes.</text>
+<text x="1000" y="1148" font-size="16" fill="#564f36">• Only Admin can correct attendance.</text>
+<rect x="1010" y="1668" width="400" height="55" rx="10" fill="#fff" stroke="#6e7c70" stroke-width="2" stroke-dasharray="7 5"/>
+<text x="1210" y="1704" text-anchor="middle" font-size="17" fill="#39443b">Gemini API (external service)</text>
+<path class="assoc dash" d="M1212 1639 V1668"/>
+<text x="70" y="1760" font-size="15" fill="#778078">Role permissions are enforced by backend authorization; actor-to-case lines are grouped by role.</text></svg>
