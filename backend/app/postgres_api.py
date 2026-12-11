@@ -26,7 +26,7 @@ from weakref import WeakKeyDictionary
 from fastapi import APIRouter, Body, Depends, HTTPException, Query, Request, status
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from pydantic import BaseModel, Field, ValidationError
-from sqlalchemy import bindparam, case, delete, func, literal, or_, select, text, update
+from sqlalchemy import bindparam, case, delete, func, literal, or_, select, text, union_all, update
 from sqlalchemy.exc import IntegrityError, NoSuchTableError
 from sqlalchemy import inspect
 from sqlalchemy.orm import Session, aliased, joinedload, load_only, selectinload
@@ -2116,38 +2116,66 @@ def search_all(
         for row in class_rows
     ]
 
-    trainer_rows = db.scalars(
-        select(PgTrainer)
+    trainer_results = (
+        select(
+            literal("trainer").label("category"),
+            PgTrainer.id.label("id"),
+            PgTrainer.full_name.label("name"),
+            PgTrainer.specialization.label("detail"),
+            literal(None, type_=PgBranch.address.type).label("address"),
+            literal(None, type_=PgBranch.city.type).label("city"),
+        )
         .where(or_(
             PgTrainer.full_name.ilike(pattern, escape=escape),
             PgTrainer.specialization.ilike(pattern, escape=escape),
         ))
         .order_by(PgTrainer.full_name, PgTrainer.id)
         .limit(8)
-    ).all()
-    trainers = [
-        {"id": item.id, "full_name": item.full_name, "specialization": item.specialization}
-        for item in trainer_rows
-    ]
+        .cte("trainer_search_results")
+    )
 
     branches: list[dict[str, Any]] = []
+    trainers: list[dict[str, Any]] = []
     if _table_exists(db, "branches"):
-        branch_rows = db.scalars(
+        branch_results = (
             select(PgBranch)
+            .with_only_columns(
+                literal("branch").label("category"),
+                PgBranch.id.label("id"),
+                PgBranch.name.label("name"),
+                literal(None, type_=PgTrainer.specialization.type).label("detail"),
+                PgBranch.address.label("address"),
+                PgBranch.city.label("city"),
+            )
             .where(
                 PgBranch.is_active.is_(True),
-                or_(
-                    PgBranch.name.ilike(pattern, escape=escape),
-                    PgBranch.address.ilike(pattern, escape=escape),
-                    PgBranch.city.ilike(pattern, escape=escape),
-                ),
+                or_(PgBranch.name.ilike(pattern, escape=escape), PgBranch.address.ilike(pattern, escape=escape), PgBranch.city.ilike(pattern, escape=escape)),
             )
             .order_by(PgBranch.name, PgBranch.id)
             .limit(8)
+            .cte("branch_search_results")
+        )
+        search_results = union_all(
+            select(trainer_results),
+            select(branch_results),
+        ).subquery("catalog_search_results")
+        catalog_rows = db.execute(
+            select(search_results).order_by(
+                search_results.c.category, search_results.c.name, search_results.c.id
+            )
         ).all()
-        branches = [
-            {"id": item.id, "branch_name": item.name, "address": item.address, "city": item.city}
-            for item in branch_rows
+        for category, item_id, name, detail, address, city in catalog_rows:
+            if category == "trainer":
+                trainers.append({"id": item_id, "full_name": name, "specialization": detail})
+            else:
+                branches.append({"id": item_id, "branch_name": name, "address": address, "city": city})
+    else:
+        trainer_rows = db.execute(
+            select(trainer_results).order_by(trainer_results.c.name, trainer_results.c.id)
+        ).all()
+        trainers = [
+            {"id": item_id, "full_name": name, "specialization": detail}
+            for _category, item_id, name, detail, _address, _city in trainer_rows
         ]
 
     return {"classes": classes, "trainers": trainers, "branches": branches}
@@ -2684,7 +2712,13 @@ def my_bookings(db: DbSession, user: PgCurrentUser) -> list[BookingOut]:
         .order_by(PgBooking.id.desc())
     ).unique().all()
     classes_by_id = {item.gym_class.id: item.gym_class for item in rows}
-    _attach_class_details(db, list(classes_by_id.values()))
+    if classes_by_id:
+        schedule_statement, _tables = _class_schedule_statement(db)
+        schedule_rows = db.execute(
+            schedule_statement.where(PgClass.id.in_(classes_by_id))
+        ).unique().all()
+        for schedule_row in schedule_rows:
+            _class_from_schedule_row(schedule_row)
     _attach_booking_payment_context(db, rows)
     return [_booking_out(item) for item in rows]
 
@@ -4922,11 +4956,33 @@ def mark_read(notification_id: int, db: DbSession, user: PgCurrentUser) -> Notif
 
 @router.get("/api/admin/overview", response_model=AdminOverviewCompat)
 def admin_overview(db: DbSession, _admin: PgAdmins) -> AdminOverviewCompat:
-    user_rows = db.execute(select(PgUser.role, func.count(PgUser.id)).group_by(PgUser.role)).all()
     users_by_role = {role: 0 for role in ("member", "trainer", "staff", "admin")}
-    for role, count in user_rows:
-        users_by_role[_normal_role(role)] = count
-    status_rows = db.execute(select(PgBooking.status, func.count(PgBooking.id)).group_by(PgBooking.status)).all()
+    summary_rows = db.execute(union_all(
+        select(
+            literal("user_role").label("category"),
+            PgUser.role.label("value"),
+            func.count(PgUser.id).label("count"),
+        ).group_by(PgUser.role),
+        select(
+            literal("booking_status").label("category"),
+            PgBooking.status.label("value"),
+            func.count(PgBooking.id).label("count"),
+        ).group_by(PgBooking.status),
+        select(
+            literal("trainer_count").label("category"),
+            literal("").label("value"),
+            func.count(PgTrainer.id).label("count"),
+        ),
+    )).all()
+    trainer_count = 0
+    status_rows: list[tuple[str, int]] = []
+    for category, value, count in summary_rows:
+        if category == "user_role":
+            users_by_role[_normal_role(value)] = int(count)
+        elif category == "booking_status":
+            status_rows.append((value, int(count)))
+        elif category == "trainer_count":
+            trainer_count = int(count)
     active_count = sum(count for value, count in status_rows if value.strip().casefold() in ACTIVE_BOOKING_VALUES)
     cancelled_count = sum(count for value, count in status_rows if value.strip().casefold() in CANCELLED_BOOKING_VALUES)
     booking_counts = (
@@ -4963,7 +5019,7 @@ def admin_overview(db: DbSession, _admin: PgAdmins) -> AdminOverviewCompat:
     return AdminOverviewCompat(
         total_users=sum(users_by_role.values()),
         users_by_role=users_by_role,
-        total_trainers=db.scalar(select(func.count(PgTrainer.id))) or 0,
+        total_trainers=trainer_count,
         total_classes=len(class_rows),
         active_bookings=active_count,
         cancelled_bookings=cancelled_count,

@@ -2361,6 +2361,24 @@ class PostgresSchemaApiTests(unittest.TestCase):
         self.assertTrue(all("email" not in item and "password_hash" not in item for item in results["classes"]))
         self.assertTrue(all("email" not in item and "phone" not in item for item in results["branches"]))
 
+    def test_public_catalog_search_uses_bounded_queries_for_all_categories(self):
+        select_count = 0
+
+        def count_selects(_connection, _cursor, statement, _parameters, _context, _executemany):
+            nonlocal select_count
+            if statement.lstrip().upper().startswith("SELECT"):
+                select_count += 1
+
+        event.listen(self.engine, "before_cursor_execute", count_selects)
+        try:
+            status, results = self.call("GET", "/api/search?q=coa")
+        finally:
+            event.remove(self.engine, "before_cursor_execute", count_selects)
+
+        self.assertEqual(status, 200)
+        self.assertTrue(results["trainers"])
+        self.assertLessEqual(select_count, 3, f"Catalog search used {select_count} SELECT statements")
+
     def test_public_catalog_search_supports_partial_case_insensitive_branch_and_class_matches(self):
         status, classes = self.call("GET", "/api/search?q=stREn")
         self.assertEqual(status, 200)
@@ -2455,6 +2473,87 @@ class PostgresSchemaApiTests(unittest.TestCase):
         self.assertEqual(after["active_bookings"], 1)
         self.assertEqual(after["classes"][0]["booked_count"], 1)
         self.assertEqual(after["classes"][0]["occupancy_percent"], 50.0)
+
+    def test_admin_overview_uses_one_summary_query_and_one_class_query(self):
+        select_count = 0
+
+        def count_selects(_connection, _cursor, statement, _parameters, _context, _executemany):
+            nonlocal select_count
+            if statement.lstrip().upper().startswith("SELECT"):
+                select_count += 1
+
+        event.listen(self.engine, "before_cursor_execute", count_selects)
+        try:
+            status, result = self.call("GET", "/api/admin/overview", "admin")
+        finally:
+            event.remove(self.engine, "before_cursor_execute", count_selects)
+
+        self.assertEqual(status, 200)
+        self.assertEqual(result["total_users"], 4)
+        self.assertEqual(result["total_trainers"], 1)
+        # Authentication and schema-presence checks account for five reads;
+        # the endpoint itself should need only its summary and class queries.
+        self.assertLessEqual(select_count, 7, f"Admin overview used {select_count} SELECT statements")
+
+    def test_my_bookings_keeps_class_enrichment_batched_and_capacity_fresh(self):
+        with self.sessions() as db:
+            db.add(PgBooking(
+                member_id=self.member.id,
+                gym_class_id=self.ids["class"],
+                status="confirmed",
+            ))
+            db.commit()
+
+        # Warm the optional-table presence cache before comparing one booking
+        # with several. Query count must not grow with the number of classes.
+        self.assertEqual(self.call("GET", "/api/me/bookings", "member")[0], 200)
+
+        def read_with_select_count():
+            select_count = 0
+
+            def count_selects(_connection, _cursor, statement, _parameters, _context, _executemany):
+                nonlocal select_count
+                if statement.lstrip().upper().startswith("SELECT"):
+                    select_count += 1
+
+            event.listen(self.engine, "before_cursor_execute", count_selects)
+            try:
+                status, result = self.call("GET", "/api/me/bookings", "member")
+            finally:
+                event.remove(self.engine, "before_cursor_execute", count_selects)
+            self.assertEqual(status, 200)
+            return select_count, result
+
+        one_booking_queries, _ = read_with_select_count()
+        with self.sessions() as db:
+            now = datetime.now(timezone.utc)
+            extra_classes = [
+                PgClass(
+                    title=f"My Booking Session {index}",
+                    starts_at=now + timedelta(days=index + 3),
+                    ends_at=now + timedelta(days=index + 3, minutes=45),
+                    capacity=12,
+                    price=Decimal("3000.00"),
+                    trainer_id=self.ids["trainer"],
+                )
+                for index in range(5)
+            ]
+            db.add_all(extra_classes)
+            db.flush()
+            db.add_all([
+                PgClassDetails(class_id=item.id, branch_id=self.ids["branch"], class_type="Strength")
+                for item in extra_classes
+            ])
+            db.add_all([
+                PgBooking(member_id=self.member.id, gym_class_id=item.id, status="confirmed")
+                for item in extra_classes
+            ])
+            db.commit()
+
+        many_booking_queries, bookings = read_with_select_count()
+        self.assertEqual(len(bookings), 6)
+        self.assertEqual(many_booking_queries, one_booking_queries)
+        self.assertTrue(all(item["gym_class"]["booked_count"] >= 1 for item in bookings))
 
     def test_branch_management_and_membership_access_scope(self):
         branch_payload = {"branch_name": "North Branch", "city": "Almaty", "facilities": ["Weights"]}

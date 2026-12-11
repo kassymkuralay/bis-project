@@ -674,13 +674,13 @@ function App() {
     const refreshTasks: Promise<unknown>[] = [
       loadClasses(page === "classes" || page === "manageClasses" ? search : "", true),
     ];
-    if (token) {
+    if (token && user?.role === "member") {
       refreshTasks.push(loadBookings(token));
       if (page === "bookings") refreshTasks.push(loadBookingHistory(token));
       if (page === "dashboard" || page === "payments") refreshTasks.push(loadPaymentHistory(token));
     }
     await Promise.all(refreshTasks);
-  }, [loadBookingHistory, loadBookings, loadClasses, loadPaymentHistory, page, search, token]);
+  }, [loadBookingHistory, loadBookings, loadClasses, loadPaymentHistory, page, search, token, user?.role]);
 
   useEffect(() => {
     const previousLanguage = previousLanguageRef.current;
@@ -750,11 +750,11 @@ function App() {
       } else if (active) {
         setPaymentNotice(checkoutStatus === "success" ? t.demoPaymentMustUseApp : t.checkoutCancelled);
       }
-      if (token) await loadBookings(token);
+      if (token && user?.role === "member") await loadBookings(token);
     }
     void finalizeCheckoutReturn();
     return () => { active = false; };
-  }, [loadBookings, page, t.checkoutCancelled, t.paymentPending, token]);
+  }, [loadBookings, page, t.checkoutCancelled, t.paymentPending, token, user?.role]);
 
   useEffect(() => {
     function syncPageFromLocation() {
@@ -826,7 +826,7 @@ function App() {
           if (!active) return;
           setUser(profile);
           setProfileDraft(profileValues(profile));
-          void loadBookings(startupToken);
+          if (profile.role === "member") void loadBookings(startupToken);
         }
       } catch (reason) {
         if (!active) return;
@@ -971,7 +971,7 @@ function App() {
     setDashboardError("");
     setDashboardNotice("");
     setPaymentNotice("");
-    void loadBookings(result.access_token);
+    if (result.user.role === "member") void loadBookings(result.access_token);
     const pendingClassId = Number(sessionStorage.getItem(PENDING_CLASS_KEY));
     if (Number.isInteger(pendingClassId) && pendingClassId > 0) {
       sessionStorage.removeItem(PENDING_CLASS_KEY);
