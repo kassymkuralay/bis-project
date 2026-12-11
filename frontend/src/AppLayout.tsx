@@ -239,9 +239,9 @@ export default function AppLayout(props: AppLayoutProps) {
             onSelectTrainer={props.onSelectSearchTrainer}
             onSelectBranch={props.onSelectSearchBranch}
           />
-          {props.user && <span className="mobile-role-tag">{roleLabel(props.user.role, props.t)}</span>}
           {props.user ? (
             <div className="topbar-account-area">
+              <span className="topbar-role-label">{roleLabel(props.user.role, props.t)}</span>
               <button className="topbar-account" type="button" onClick={props.onAccount} aria-label={`${props.t.myAccount}: ${props.user.name}`}>
                 <span className="avatar">{props.user.name.slice(0, 1).toUpperCase()}</span>
                 <span className="topbar-account-copy"><strong>{props.user.name}</strong><small>{props.t.myAccount}</small></span>
